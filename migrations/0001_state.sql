@@ -79,11 +79,32 @@ CREATE TABLE pending_request (
 CREATE INDEX pending_request_owner ON pending_request (owner, at);
 CREATE INDEX pending_request_subject ON pending_request (subject, at);
 
+-- The owner's stream store (docs/design/statenet-media.md, "Stored media are streams"): the bytes of stored media by
+-- owner and hash, never shared across owners. A stream's bytes are 1 MiB rows of stream_chunk, so a range reads only
+-- the rows it needs. An upload writes its rows under a pending key and takes the hash once every byte is in
+CREATE TABLE stream (
+    workspace_id uuid NOT NULL,
+    owner text NOT NULL,
+    hash text NOT NULL,
+    size bigint NOT NULL,
+    stored_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, owner, hash)
+);
+
+CREATE TABLE stream_chunk (
+    workspace_id uuid NOT NULL,
+    owner text NOT NULL,
+    hash text NOT NULL,
+    n integer NOT NULL,
+    bytes bytea NOT NULL,
+    PRIMARY KEY (workspace_id, owner, hash, n)
+);
+
 DO $$
 DECLARE
     table_name text;
 BEGIN
-    FOREACH table_name IN ARRAY ARRAY['state_node', 'state_change', 'namespace_head', 'pending_request'] LOOP
+    FOREACH table_name IN ARRAY ARRAY['state_node', 'state_change', 'namespace_head', 'pending_request', 'stream', 'stream_chunk'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);
         EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', table_name);
         EXECUTE format('CREATE POLICY workspace_rows ON %I USING (workspace_id = ANY (app_workspace_ids())) WITH CHECK (workspace_id = ANY (app_workspace_ids()))', table_name);
