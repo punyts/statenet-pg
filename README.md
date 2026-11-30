@@ -1,7 +1,39 @@
 # @punyts/statenet-pg
 
-Postgres persistence for the statenet: namespace state, the directory, owner epochs and requests, with row-level
-security. It has no dependency on `@punyts/stateui-mcp`.
+Postgres storage for the statenet: the database and its migrator, people's state by address, the directory of nodes,
+which owner node holds each namespace under which epoch, and the requests that wait for an owner. Row-level security
+holds every state table to the workspaces a transaction names. It depends on `@punyts/core`, `@punyts/state-sync` and
+`pg`, and on no StateUI library.
 
-It is split from `@punyts/stateui-pg` in stage 1 of the statenet seed work (`docs/design/statenet-seed.md` in the
-punyts workspace); until that split lands this repo holds no code.
+## The database
+
+`createDatabase({ url })` opens a pool. `db.transaction(work, { workspaceIds })` runs `work` in one transaction with
+`app.workspace_ids` set, which `app_workspace_ids()` reads in every row-level security policy. Queries and
+transactions report under `statenet-pg.query` and `statenet-pg.transaction` (statement, first table, rows and
+duration, never a value).
+
+## Migrations
+
+A migration set is a folder of numbered SQL files with one owner. `migrate(db, sets)` applies the pending files of
+each set in the order given, under one advisory lock; `assertMigrated` refuses a database that is behind.
+`STATENET_PG_MIGRATIONS` makes the state tables (`state_node`, `state_change`, `namespace_head`, `pending_request`),
+`statenet_node`, `namespace_owner` and `app_workspace_ids()`. It runs before any set that uses them, such as
+`@punyts/stateui-pg`'s.
+
+`grantAppRole(db, role, { readOnlyState })` lets a server's role use every table of the schema; with `readOnlyState`
+it only reads the state tables. `grantAggregateRole(db, role, reads)` lets an aggregate's role write the state tables,
+read the directory and change only the rows of relays in it. `heldRole` checks a role for a library that adds grants
+of its own.
+
+## State, the directory and epochs
+
+- `PgStateStore` keeps a namespace as rows of `state_node`, one per top-level key and one per record of a data
+  binding, in key order, with each change in `state_change`.
+- `PgEpochStorage` is state-sync's `EpochStorage` over those tables: a save under an older epoch than the
+  namespace's head is refused with `FencedError`, and `saveBatch` saves several namespaces in one transaction.
+- `PgOwnershipStore` and `PgDirectory` hold which owner node has each namespace and the nodes that heartbeat.
+
+## Tests
+
+The tests need Postgres with pgvector: `npm run magnetic:db` in the workspace, or `PUNYTS_TEST_DATABASE_URL`.
+`@punyts/statenet-pg/testing` has `createTestDatabase(sets)`, a schema of its own per test file.
