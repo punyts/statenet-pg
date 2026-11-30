@@ -13,6 +13,11 @@ export interface TransactionOptions {
      * only (`set_config(..., true)`). A workspace table's policy shows only its rows of these workspaces
      */
     readonly workspaceIds?: readonly string[];
+    /**
+     * Reads every statement from one snapshot, taken at the first (`REPEATABLE READ`), for a read that must be
+     * consistent across rows and tables; read committed by default
+     */
+    readonly isolation?: 'repeatable read';
 }
 
 /** The database of a server: one pool, and transactions on it */
@@ -101,7 +106,7 @@ export function createDatabase(options: DatabaseOptions): Database {
             const scope = { workspaceIds: transactionOptions.workspaceIds ?? [] };
             let queries = 0;
             try {
-                await client.query('BEGIN');
+                await client.query(transactionOptions.isolation === 'repeatable read' ? 'BEGIN ISOLATION LEVEL REPEATABLE READ' : 'BEGIN');
                 if (isReported(TRANSACTION_CATEGORY)) report(TRANSACTION_CATEGORY, 'Transaction begun', scope);
                 if (transactionOptions.workspaceIds !== undefined) {
                     const ids = transactionOptions.workspaceIds;

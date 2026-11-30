@@ -141,6 +141,30 @@ export class PgEpochStorage implements EpochStorage {
         );
     }
 
+    /** The addresses saved under a prefix, in order: a seed is exported from them, and an owner that holds anything found */
+    async addresses(prefix: string): Promise<string[]> {
+        const like = `${prefix.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+        return this.db.transaction(
+            async (tx) => (await tx.query<{ address: string }>("SELECT address FROM namespace_head WHERE address LIKE $1 ORDER BY address COLLATE \"C\"", [like])).rows.map((row) => row.address),
+            { workspaceIds: [await this.workspaceOf(prefix)] }
+        );
+    }
+
+    /**
+     * Runs `read` over one snapshot of the namespaces under a prefix: one `REPEATABLE READ` transaction that every
+     * `addresses` and `load` of the storage it is given runs in, so a seed export never mixes namespaces from before and
+     * after a batch. The prefix names one owner, whose namespaces are all of one workspace
+     */
+    async snapshot<T>(prefix: string, read: (storage: PgEpochStorage) => Promise<T>): Promise<T> {
+        return this.db.transaction(
+            (tx) => {
+                const inTransaction: Pick<Database, 'transaction'> = { transaction: (work) => work(tx) };
+                return read(new PgEpochStorage(inTransaction, this.workspaceOf, this.logLength));
+            },
+            { workspaceIds: [await this.workspaceOf(prefix)], isolation: 'repeatable read' }
+        );
+    }
+
     async load(address: string): Promise<StoredNamespace | undefined> {
         const workspaceId = await this.workspaceOf(address);
         return this.db.transaction(
