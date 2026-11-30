@@ -8,7 +8,8 @@ import type { JsonObject } from './PgStateStore.js';
 /**
  * Ownership in `namespace_owner` (docs/design/statenet-relays.md, "One writer at a time"): every change of owner is
  * one compare-and-swap statement that raises the epoch, taken when nobody owns the namespace, when the owner's lease
- * ran out (by the database's clock), or when the claimant names the current epoch (a handoff)
+ * ran out (by the database's clock), when the record names the claimant already (a namespace another server gave it
+ * by name), or when the claimant names the current epoch (a handoff)
  */
 export class PgOwnershipStore implements OwnershipStore {
     constructor(private readonly db: Database) {}
@@ -23,7 +24,7 @@ export class PgOwnershipStore implements OwnershipStore {
             await this.db.query<{ address: string; node: string; epoch: string | number; lease_until: Date }>(
                 `INSERT INTO namespace_owner (address, node, epoch, lease_until) VALUES ($1, $2, 1, now() + make_interval(secs => $3::double precision / 1000))
                  ON CONFLICT (address) DO UPDATE SET node = EXCLUDED.node, epoch = namespace_owner.epoch + 1, lease_until = EXCLUDED.lease_until
-                  WHERE namespace_owner.lease_until <= now() OR namespace_owner.epoch = $4
+                  WHERE namespace_owner.lease_until <= now() OR namespace_owner.node = EXCLUDED.node OR namespace_owner.epoch = $4
                  RETURNING address, node, epoch, lease_until`,
                 [address, node, leaseMs, fromEpoch ?? -1]
             )
@@ -47,6 +48,8 @@ export interface NamespaceSave {
     /** What is stored now under each key asked for; undefined for a key that holds no object */
     readonly before: Readonly<Record<string, JsonObject | undefined>>;
     readonly after: JsonObject;
+    /** The revision the save brings the namespace to */
+    readonly revision: number;
 }
 
 /** A node of the statenet as the directory lists it */
@@ -205,7 +208,7 @@ export class PgEpochStorage implements EpochStorage {
         if (this.onSave !== undefined) {
             const before: Record<string, JsonObject | undefined> = {};
             for (const key of this.onSave.read) before[key] = (await this.store.read(tx, address, key)).value;
-            await this.onSave.run(tx, { workspaceId, address, before, after: stored.state as JsonObject });
+            await this.onSave.run(tx, { workspaceId, address, before, after: stored.state as JsonObject, revision: stored.revision });
         }
         await this.store.write(tx, { workspaceId, address }, '', stored.state as JsonObject, { revision: stored.revision, log: false, epoch });
         // the authority's own changes are the log, for catch-up and audit (seq 0; the store's row log uses 1 and up)

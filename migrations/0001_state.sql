@@ -41,7 +41,7 @@ CREATE TABLE state_change (
     epoch bigint NOT NULL DEFAULT 0,
     id text,
     path text NOT NULL,
-    op text NOT NULL CHECK (op IN ('set', 'delete')),
+    op text NOT NULL CHECK (op IN ('set', 'delete', 'replace')),
     value json,
     at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (address, revision, seq)
