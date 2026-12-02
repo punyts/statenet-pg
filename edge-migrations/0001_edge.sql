@@ -115,14 +115,6 @@ CREATE TABLE workspace_stamp (
     CONSTRAINT workspace_stamp_pkey PRIMARY KEY (workspace_id, name)
 );
 
--- How a person wants Magnetic to look and speak
-CREATE TABLE user_preference (
-    user_id uuid NOT NULL,
-    prefs jsonb NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT user_preference_pkey PRIMARY KEY (user_id)
-);
-
 -- A member's role: owner (everything, at least one per org), admin (members, groups, invites, access, every app),
 -- builder (makes apps, edits those its access allows), member (uses the apps its access allows)
 CREATE TABLE org_member (

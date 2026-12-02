@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **The preferences table is gone.** A person's look and language are their settings namespace
+  (statenet's docs/design/person-settings.md). Breaking: `PgPreferences` and the `user_preference` table of the edge's
+  baseline are removed; reset the database.
 - **The edge's orgs and beta follow the settings.** `Orgs` answers `invitedBy` only when a person sent the invite
   (the server's name is a setting, filled by the edge), and `Beta` takes a function for its places and reads it each
   time. Breaking: the `MAGNETIC_NAME` import is gone and `new Beta(db, slug, places, key)` takes `() => places`.

@@ -24,7 +24,6 @@ export * from './orgs/Scim.js';
 export * from './orgs/SignInRules.js';
 export * from './orgs/Sso.js';
 export * from './permissions/Permissions.js';
-export * from './prefs/Preferences.js';
 export * from './sharing/Grants.js';
 export * from './sharing/ShareAnswers.js';
 export * from './storage/Stamps.js';
