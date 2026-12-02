@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **The edge's store interfaces, and Magnetic's queries** (docs/design/statenet-seed.md, stage 5c). `@punyts/statenet-pg/edge`
+  implements `@punyts/statenet/edge`'s stores and takes the SQL Magnetic's routes and pages ran (`AppMoves`,
+  `EdgeDirectory`, `Lifecycle`, `PublishedPages`, `StateHeads`, orgs, permissions, connections, feedback, beta).
+  The report categories are `statenet-pg.budget` and `statenet-pg.storage` (were `magnetic.budget`,
+  `magnetic.storage`); messages name the `EDGE_*` options. Covered by `src/edge/**/*.test.ts` and stateui-pg's
+  route tests.
 - **The node's stores** (docs/design/statenet-seed.md, stage 5b). `PgAuthorityKeys`, `PgOwnerStore`,
   `PgNamespaceWorkspaces` and `aggregateStorage` (moved from Magnetic) implement `@punyts/statenet/node`'s
   interfaces; `PgDirectory` implements `NodeDirectory` with `view` and `release`. `STATENET_AUTHORITY` is

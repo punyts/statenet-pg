@@ -8,7 +8,7 @@ import { type SecretBox, type SigningKey, type OwnerKeyStore } from '@punyts/sta
 /**
  * One Ed25519 signing key per owner (docs/design/statenet-relays.md, "Keys"), every one held by Magnetic: the owner as
  * an address names it, a user's id or a workspace's. A private key is kept sealed with the server's key
- * (`MAGNETIC_SECRET_KEY`) and opened only to sign. A key is made the first time its owner signs; `rotate` makes a new
+ * (`EDGE_SECRET_KEY`) and opened only to sign. A key is made the first time its owner signs; `rotate` makes a new
  * one, after which the old one verifies only the grants it signed before
  */
 export class OwnerKeys implements OwnerKeyStore {
@@ -19,7 +19,7 @@ export class OwnerKeys implements OwnerKeyStore {
         private readonly box: SecretBox | undefined
     ) {}
 
-    /** Whether the server can sign: it needs `MAGNETIC_SECRET_KEY` to keep private keys */
+    /** Whether the server can sign: it needs `EDGE_SECRET_KEY` to keep private keys */
     get available(): boolean {
         return this.box !== undefined;
     }
@@ -77,7 +77,7 @@ export class OwnerKeys implements OwnerKeyStore {
     }
 
     private requireBox(): SecretBox {
-        if (this.box === undefined) throw new Error('Grants need MAGNETIC_SECRET_KEY, which keeps the owners\' signing keys');
+        if (this.box === undefined) throw new Error('Grants need EDGE_SECRET_KEY, which keeps the owners\' signing keys');
         return this.box;
     }
 }

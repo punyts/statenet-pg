@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Database } from '../../index.js';
 import { type FeedbackFilter, type FeedbackKind, type FeedbackRow, type Overview, type PersonRow, type AdminListStore, type AdminStore } from '@punyts/statenet/edge';
 
-/** Who may open the admin pages: people whose verified email is in the list (`MAGNETIC_ADMIN_EMAILS`) */
+/** Who may open the admin pages: people whose verified email is in the list (`EDGE_ADMIN_EMAILS`) */
 export class AdminList implements AdminListStore {
     private readonly emails: ReadonlySet<string>;
 

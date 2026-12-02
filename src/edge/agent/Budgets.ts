@@ -59,10 +59,10 @@ export class Budgets implements BudgetStore {
         return before !== undefined && before < first ? allowance : 0;
     }
 
-    /** Whether the user may start a turn now; the decision is reported under `magnetic.budget` (never the amounts) */
+    /** Whether the user may start a turn now; the decision is reported under `statenet-pg.budget` (never the amounts) */
     async check(userId: string): Promise<BudgetRefusal> {
         const { decision, refusal } = await this.decide(userId);
-        report('magnetic.budget', 'Budget checked', { userId, decision });
+        report('statenet-pg.budget', 'Budget checked', { userId, decision });
         return refusal;
     }
 
@@ -123,7 +123,7 @@ export class Budgets implements BudgetStore {
      */
     async charge(userId: string, dollars: number, detail: ChargeDetail = {}): Promise<void> {
         const usage = detail.usage === undefined ? undefined : ledgerTokens(detail.usage);
-        report('magnetic.budget', 'Budget charged', { userId, ...(detail.model !== undefined && { model: detail.model }) });
+        report('statenet-pg.budget', 'Budget charged', { userId, ...(detail.model !== undefined && { model: detail.model }) });
         await this.db.query(
             `INSERT INTO agent_request (user_id, workspace_id, app_id, model, input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens, web_searches, dollars, at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,

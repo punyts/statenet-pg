@@ -32,7 +32,7 @@ export class OrgSso implements OrgSsoStore {
 
     /** Sets the org's provider; an empty secret keeps the one stored. Owners */
     async set(actorId: string, orgId: string, input: { readonly issuer: string; readonly clientId: string; readonly clientSecret: string; readonly enabled: boolean }): Promise<void> {
-        if (this.box === undefined) throw new OrgError(409, 'This server has no secret key (MAGNETIC_SECRET_KEY), so it cannot keep an org\'s sign-in secret.');
+        if (this.box === undefined) throw new OrgError(409, 'This server has no secret key (EDGE_SECRET_KEY), so it cannot keep an org\'s sign-in secret.');
         await this.orgs.require(orgId, actorId, 'owner');
         const issuer = input.issuer.trim();
         const clientId = input.clientId.trim();

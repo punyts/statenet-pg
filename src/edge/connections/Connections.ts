@@ -60,7 +60,7 @@ export class Connections implements ConnectionStore {
 
     private seal(secrets: ConnectionSecrets): string | null {
         if (Object.keys(secrets).length === 0) return null;
-        if (this.box === undefined) throw new CallRefused('This server has no secret key (MAGNETIC_SECRET_KEY), so it cannot keep a connection\'s secrets.');
+        if (this.box === undefined) throw new CallRefused('This server has no secret key (EDGE_SECRET_KEY), so it cannot keep a connection\'s secrets.');
         return this.box.seal(JSON.stringify(secrets));
     }
 

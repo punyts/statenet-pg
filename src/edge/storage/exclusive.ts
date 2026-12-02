@@ -23,11 +23,11 @@ export function databaseExclusive(db: Database): Exclusive {
             try {
                 await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [`magnetic:${key}`]);
                 taken = performance.now();
-                report('magnetic.storage', 'Lock taken', { key, waitedMs: msSince(asked) });
+                report('statenet-pg.storage', 'Lock taken', { key, waitedMs: msSince(asked) });
                 return await work();
             } finally {
                 client.release(true);
-                if (taken !== undefined) report('magnetic.storage', 'Lock released', { key, heldMs: msSince(taken) });
+                if (taken !== undefined) report('statenet-pg.storage', 'Lock released', { key, heldMs: msSince(taken) });
             }
         });
         const tail = run.catch(() => undefined);

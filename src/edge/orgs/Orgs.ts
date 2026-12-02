@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isUniqueViolation } from '../../index.js';
 import type { Database, Queryable } from '../../index.js';
 import { Permissions } from '../permissions/Permissions.js';
-import { atLeast, type AuditEntry, type Invitation, INVITE_DAYS, MAGNETIC, MAGNETIC_NAME, type Membership, membersSubject, type Org, ORG_ROLE_RANK, OrgError, type OrgGroup, type OrgMember, type OrgRole, ownerSubject, type PendingInvite, SCIM_GROUP, SCIM_MEMBER, type OrgStore } from '@punyts/statenet/edge';
+import { atLeast, type AuditEntry, type Invitation, INVITE_DAYS, SERVER_ACTOR, MAGNETIC_NAME, type Membership, membersSubject, type Org, ORG_ROLE_RANK, OrgError, type OrgGroup, type OrgMember, type OrgRole, ownerSubject, type PendingInvite, SCIM_GROUP, SCIM_MEMBER, type OrgStore } from '@punyts/statenet/edge';
 
 /** An invite id: a UUID */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -257,11 +257,11 @@ export class Orgs implements OrgStore {
 
     /**
      * Invites an email to the org with a role and groups, and returns the invite's token for the link (only its hash is
-     * kept). Admins invite up to admin; only owners invite owners. `MAGNETIC` as the actor is the server itself, which
+     * kept). Admins invite up to admin; only owners invite owners. `SERVER_ACTOR` as the actor is the server itself, which
      * invites the admins to its own orgs
      */
     async invite(
-        actorId: string | typeof MAGNETIC,
+        actorId: string | typeof SERVER_ACTOR,
         orgId: string,
         input: { readonly email: string; readonly role: OrgRole; readonly groups?: readonly string[] }
     ): Promise<{ readonly id: string; readonly token: string; readonly expiresAt: string }> {
@@ -270,7 +270,7 @@ export class Orgs implements OrgStore {
         const token = randomBytes(32).toString('base64url');
         const id = randomUUID();
         const expiresAt = new Date(this.now().getTime() + INVITE_DAYS * 86_400_000);
-        const by = actorId === MAGNETIC ? undefined : actorId;
+        const by = actorId === SERVER_ACTOR ? undefined : actorId;
         await this.db.transaction(async (tx) => {
             if (by !== undefined) {
                 const actor = await this.requireIn(tx, orgId, by, 'admin');

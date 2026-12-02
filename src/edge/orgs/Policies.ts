@@ -1,7 +1,7 @@
 import { report } from '@punyts/core';
 import type { Database } from '../../index.js';
 import { audit } from './Orgs.js';
-import { atLeast, isWebDomain, MAGNETIC, MAX_WEB_DOMAINS, OrgError, type OrgPolicy, type OrgRole, POLICY_SWITCHES, type PolicyChange, policyOf, type OrgPolicyStore } from '@punyts/statenet/edge';
+import { atLeast, isWebDomain, SERVER_ACTOR, MAX_WEB_DOMAINS, OrgError, type OrgPolicy, type OrgRole, POLICY_SWITCHES, type PolicyChange, policyOf, type OrgPolicyStore } from '@punyts/statenet/edge';
 
 
 
@@ -36,10 +36,10 @@ export class OrgPolicies implements OrgPolicyStore {
         return new Map(rows.map((row) => [row.org_id, policyOf(row.policy, row.org_id)]));
     }
 
-    /** Changes some policies; answers them all as they are now. `MAGNETIC` is the server, giving its own orgs their first policies */
-    async set(actorId: string | typeof MAGNETIC, orgId: string, change: PolicyChange): Promise<OrgPolicy> {
+    /** Changes some policies; answers them all as they are now. `SERVER_ACTOR` is the server, giving its own orgs their first policies */
+    async set(actorId: string | typeof SERVER_ACTOR, orgId: string, change: PolicyChange): Promise<OrgPolicy> {
         const checked = this.checked(change);
-        const by = actorId === MAGNETIC ? undefined : actorId;
+        const by = actorId === SERVER_ACTOR ? undefined : actorId;
         return this.db.transaction(async (tx) => {
             const role: OrgRole | undefined = by === undefined ? 'owner' : (await tx.query<{ role: OrgRole }>('SELECT role FROM org_member WHERE org_id = $1 AND user_id = $2 FOR UPDATE', [orgId, by])).rows[0]?.role;
             if (role === undefined) throw new OrgError(404, 'No such org.');
