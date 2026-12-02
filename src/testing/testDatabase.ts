@@ -21,7 +21,7 @@ export interface TestDatabase {
     drop(): Promise<void>;
 }
 
-/** The database `npm run magnetic:db` starts in Docker, which the tests use when nothing else is set */
+/** The database `npm run db` starts in Docker, which the tests use when nothing else is set */
 export const DEFAULT_TEST_DATABASE_URL = 'postgres://magnetic:magnetic@127.0.0.1:5433/magnetic';
 
 /** The test database's URL: `PUNYTS_TEST_DATABASE_URL`, or the development database */
@@ -40,7 +40,7 @@ export async function createTestDatabase(sets: readonly MigrationSet[] = []): Pr
     try {
         await admin.connect();
     } catch (error) {
-        throw new Error(`The tests need Postgres with pgvector at ${url}: start it with npm run magnetic:db, or set ${TEST_DATABASE_ENV}`, { cause: error });
+        throw new Error(`The tests need Postgres with pgvector at ${url}: start it with npm run db, or set ${TEST_DATABASE_ENV}`, { cause: error });
     }
     const schema = `test_${randomBytes(6).toString('hex')}`;
     try {

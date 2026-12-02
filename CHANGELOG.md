@@ -1,6 +1,18 @@
 # Changelog
 
 ## Unreleased
+- **`@punyts/statenet-pg/edge`, the browser edge's stores** (docs/design/statenet-seed.md, stage 5a). Magnetic's
+  Postgres stores moved here whole: accounts, sessions, agent tokens, device links, orgs with domains, policies, SSO,
+  SAML (`OrgSaml`, `SamlSignIn`), SCIM and sign-in rules, permissions, grants, share answers, owner keys, budgets,
+  credits, chats, connections, preferences, feedback, beta, admin queries, `exclusive` and `Stamps`. Their tables are
+  `STATENET_EDGE_MIGRATIONS` (`edge-migrations/0001_edge.sql`, owner `statenet-edge`), run after
+  `STATENET_PG_MIGRATIONS`; they were Magnetic's baseline, without Magnetic's own page, editor, preview, move and
+  dataset tables and the system owners' rows. Breaking: reset the database. Tests: `src/edge/accounts/*.test.ts`,
+  `src/edge/agent/Budgets.test.ts`, `src/edge/permissions/Permissions.test.ts`, `src/edge/prefs/Preferences.test.ts`,
+  `src/edge/sharing/Grants.test.ts` (moved from Magnetic, over `edgeTestDatabase`).
+- **`localClaims` and `patientNode` from Magnetic.** Servers on one database hand namespaces to each other without a
+  mesh. Breaking: the channel is `statenet_claim` and the report category `statenet.claims` (were `magnetic_claim`,
+  `magnetic.claims`). Test: `src/state/LocalClaims.test.ts`.
 - **`state_change` and `state_node` keep who acted** (docs/design/statenet-write-token.md, Decisions 2026-12-01).
   Breaking: the baseline gains `actor text` on both tables and an index of `state_change` by actor; reset the
   database. `PgEpochStorage` saves each logged change's `actor` and loads it back, and puts on each row it writes the

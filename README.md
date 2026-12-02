@@ -43,7 +43,27 @@ it (never a name; null for the node's own logic). `PgEpochStorage` writes them f
 `PgStateStore.write` from its `actor` option. `onSave` gets the save's changes with their actors in
 `NamespaceSave.changes`.
 
+## The browser edge's stores
+`@punyts/statenet-pg/edge` keeps what `@punyts/statenet/edge` stores, in the tables of `STATENET_EDGE_MIGRATIONS`
+(`edge-migrations/`), which run after `STATENET_PG_MIGRATIONS`:
+
+- people (`Accounts`), `Sessions`, `AgentTokens` and `DeviceLinks`;
+- `Orgs` with `OrgDomains`, `OrgPolicies`, `OrgSso`, `OrgSaml` and `SamlSignIn`, `OrgScim` and `ScimDirectory`,
+  `SignInRules`, and `ensureServerOrgs` for the orgs a server keeps;
+- `Permissions` (one table of path patterns per owner), `Grants`, `ShareAnswers` and `OwnerKeys`;
+- `Budgets` and `Credits` (the agent's spend and what people paid), `Chats`, `Connections` (outside APIs, their secrets
+  sealed), `Preferences`, `Feedback`, `Beta` and `Admin`;
+- `databaseExclusive` (work under a database lock) and `Stamps`.
+
+The owner numbers (`statenet_owner_number`, `statenet_system_owner`, the `statenet_owner` view) and the append-only
+audit log are in the same set. The stores never import StateUI.
+
+## Claims without a mesh
+`localClaims(db, node)` lets servers on one database hand namespaces to each other without a mesh. A server that needs
+a namespace another holds asks for it over `pg_notify` (`CLAIM_CHANNEL`); the holder saves it, lets it go and leases it
+to the asker for a moment. `patientNode` waits out a lease before it answers busy.
+
 ## Tests
 
-The tests need Postgres with pgvector: `npm run magnetic:db` in the workspace, or `PUNYTS_TEST_DATABASE_URL`.
+The tests need Postgres with pgvector: `npm run db` in the workspace, or `PUNYTS_TEST_DATABASE_URL`.
 `@punyts/statenet-pg/testing` has `createTestDatabase(sets)`, a schema of its own per test file.

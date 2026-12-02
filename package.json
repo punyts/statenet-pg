@@ -1,17 +1,19 @@
 {
     "name": "@punyts/statenet-pg",
     "version": "0.1.0",
-    "description": "Postgres storage for the statenet: the database, the migrator, namespace state, the directory, owner epochs and requests",
+    "description": "Postgres storage for the statenet: the database, the migrator, namespace state, the directory, owner epochs, requests and claims, and the browser edge's stores (@punyts/statenet-pg/edge)",
     "type": "module",
     "main": "dist/index.js",
     "types": "dist/index.d.ts",
     "exports": {
         ".": "./dist/index.js",
+        "./edge": "./dist/edge/index.js",
         "./testing": "./dist/testing/index.js"
     },
     "files": [
         "dist",
         "migrations",
+        "edge-migrations",
         "LICENSE",
         "README.md",
         "CHANGELOG.md"
@@ -32,7 +34,9 @@
     "author": "",
     "license": "MIT",
     "dependencies": {
+        "@node-saml/node-saml": "^5.2.0",
         "@punyts/core": "^1.0.0",
+        "@punyts/state": "^1.2.0",
         "@punyts/state-sync": "^0.8.0",
         "@punyts/statenet": "^0.1.0",
         "pg": "^8.16.3"
