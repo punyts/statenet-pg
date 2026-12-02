@@ -37,6 +37,12 @@ of its own.
   in, so a range reads only the rows it needs. Both tables have the workspace row-level security; they are not state
   tables, so the app role writes them.
 
+### Who acted
+`state_change.actor` and `state_node.actor` hold who made a change, a person or agent id set by the node that ordered
+it (never a name; null for the node's own logic). `PgEpochStorage` writes them from the authority's log;
+`PgStateStore.write` from its `actor` option. `onSave` gets the save's changes with their actors in
+`NamespaceSave.changes`.
+
 ## Tests
 
 The tests need Postgres with pgvector: `npm run magnetic:db` in the workspace, or `PUNYTS_TEST_DATABASE_URL`.

@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+- **`state_change` and `state_node` keep who acted** (docs/design/statenet-write-token.md, Decisions 2026-12-01).
+  Breaking: the baseline gains `actor text` on both tables and an index of `state_change` by actor; reset the
+  database. `PgEpochStorage` saves each logged change's `actor` and loads it back, and puts on each row it writes the
+  actor of the newest change of the save that wrote it (a change at, below or above the row; a merge only when it has
+  the row's key). `NamespaceSave.changes` hands a save's new changes, with their actors, to `onSave`, for a read
+  model. `PgStateStore.write` takes `actor` (an id, or a function of the row's path). Fix: `state_change` accepts
+  `merge`, which the authority logs and the check refused. Tests: `src/state/directory.test.ts` ("PgEpochStorage
+  actors"), `src/state/state.test.ts`.
 - **`PgStreamStore` holds no transaction while bytes arrive.** Fix: each 1 MiB row is inserted in a short transaction
   of its own under a pending key, and the hash is taken in one transaction once every byte is in; a failed put deletes
   its rows. Two puts of the same bytes make one created. `remove` takes `storedAtMost`, `cleanUp` removes pending

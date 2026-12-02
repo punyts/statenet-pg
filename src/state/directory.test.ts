@@ -188,6 +188,41 @@ describe('PgEpochStorage', () => {
     });
 });
 
+describe('PgEpochStorage actors', () => {
+    it('should keep the actor of each change in the log and on the rows it wrote, and hand the changes to onSave', async () => {
+        // Arrange: a person wrote a record, an agent another, and the node's own logic a third key
+        let saved: readonly unknown[] = [];
+        const storage = new PgEpochStorage(test.db, () => WORKSPACE, 1000, { read: [], run: async (_tx, save) => void (saved = save.changes) });
+        const address = `${WORKSPACE}/actors/app`;
+        const stored: StoredNamespace = {
+            state: { data: { a: 1, b: 2 }, count: 3 },
+            revision: 3,
+            log: [
+                { id: 'x', path: '$.data.a', op: 'set', value: 1, base: 0, revision: 1, actor: '1000000007' },
+                { id: 'y', path: '$.data', op: 'merge', value: { b: 2 }, base: 1, revision: 2, actor: 'agent-3' },
+                { id: 'z', path: '$.count', op: 'set', value: 3, base: 2, revision: 3 }
+            ],
+            applied: []
+        };
+        const rows = () => test.db.transaction(async (tx) => (await tx.query<{ path: string; actor: string | null }>('SELECT path, actor FROM state_node WHERE address = $1 ORDER BY path', [address])).rows, { workspaceIds: [WORKSPACE] });
+
+        // Act
+        await storage.save(address, stored, 1);
+        const loaded = await storage.load(address);
+
+        // Assert
+        expect(loaded?.log.map((logged) => logged.actor)).toEqual(['1000000007', 'agent-3', undefined]);
+        expect(loaded?.log[2]).not.toHaveProperty('actor');
+        expect(await rows()).toEqual([
+            { path: 'count', actor: null },
+            { path: 'data', actor: 'agent-3' },
+            { path: 'data.a', actor: '1000000007' },
+            { path: 'data.b', actor: 'agent-3' }
+        ]);
+        expect(saved).toEqual(stored.log);
+    });
+});
+
 describe('two owner nodes on one database', () => {
     it('should hand a namespace from one app server to another with every write applied once, and fence the old one', async () => {
         // Arrange

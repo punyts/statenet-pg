@@ -4,7 +4,8 @@
 -- A namespace lives at an address such as `<owner>/apps/<appId>`, and each of its stored subtrees is a row of
 -- state_node: one per top-level key, and one per record of a data binding. A change rewrites only the rows under its
 -- path; state_change keeps what changed, for catch-up and audit; namespace_head says how far each namespace has got.
--- Paths are the state path without `$.`, dotted (a record key holds no dot).
+-- Paths are the state path without `$.`, dotted (a record key holds no dot). `actor` is who made a change: a person
+-- or agent id (never a name), set by the node that ordered it; null for the node's own logic.
 --
 -- Row-level security is by workspace: a transaction sees only the rows of the workspaces it set in app.workspace_ids
 -- (Database.transaction({ workspaceIds })). State is stored as json, never jsonb: key order is part of a value.
@@ -28,6 +29,8 @@ CREATE TABLE state_node (
     value json,
     revision bigint NOT NULL,
     epoch bigint NOT NULL DEFAULT 0,
+    -- Who made the last change that wrote this row
+    actor text,
     PRIMARY KEY (address, path)
 );
 CREATE INDEX state_node_workspace ON state_node (workspace_id, address);
@@ -41,12 +44,14 @@ CREATE TABLE state_change (
     epoch bigint NOT NULL DEFAULT 0,
     id text,
     path text NOT NULL,
-    op text NOT NULL CHECK (op IN ('set', 'delete', 'replace')),
+    op text NOT NULL CHECK (op IN ('set', 'delete', 'replace', 'merge')),
     value json,
+    actor text,
     at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (address, revision, seq)
 );
 CREATE INDEX state_change_workspace ON state_change (workspace_id, at);
+CREATE INDEX state_change_actor ON state_change (actor, at) WHERE actor IS NOT NULL;
 
 -- A namespace's head. `applied` holds the change ids its authority applied, so a resend is applied once; `serial`
 -- counts every save, those that take no revision too, so a request is not taken for a save sent again; `requests`

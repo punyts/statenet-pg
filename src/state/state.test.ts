@@ -53,6 +53,26 @@ describe('PgStateStore', () => {
         expect(same).toBe(2);
     });
 
+    it('should keep the actor of a write on the rows it changed and in their log rows', async () => {
+        // Arrange: a namespace of its own, written once
+        const address = `${WORKSPACE}/apps/actors`;
+        const own = { workspaceId: WORKSPACE, address };
+        await inWorkspace((tx) => store.write(tx, own, '', { data: { mine: { z: { n: 1 }, a: { n: 2 } } } }));
+        const actors = async () =>
+            (await test.db.query<{ path: string; actor: string | null }>('SELECT path, actor FROM state_change WHERE address = $1 AND revision = (SELECT max(revision) FROM state_change WHERE address = $1) ORDER BY seq', [address])).rows;
+
+        // Act
+        await inWorkspace((tx) => store.write(tx, own, 'data.mine', { z: { n: 1 }, a: { n: 21 } }, { actor: '1000000007' }));
+        const logged = await actors();
+        const row = (await test.db.query<{ actor: string | null }>('SELECT actor FROM state_node WHERE address = $1 AND path = $2', [address, 'data.mine.a'])).rows[0];
+        const untouched = (await test.db.query<{ actor: string | null }>('SELECT actor FROM state_node WHERE address = $1 AND path = $2', [address, 'data.mine.z'])).rows[0];
+
+        // Assert
+        expect(logged).toEqual([{ path: 'data.mine.a', actor: '1000000007' }]);
+        expect(row?.actor).toBe('1000000007');
+        expect(untouched?.actor).toBeNull();
+    });
+
     it('should replace the top-level keys of a whole write and leave the ones it keeps', async () => {
         // Act
         await inWorkspace((tx) => store.write(tx, place, '', { route: { screen: 'c' } }, { keep: ['data'] }));

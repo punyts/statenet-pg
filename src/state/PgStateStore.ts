@@ -32,6 +32,11 @@ export interface StateWriteOptions {
     readonly keep?: readonly string[];
     /** The id of the change that caused the write, kept in the log */
     readonly id?: string;
+    /**
+     * Who made the write, a person or agent id (never a name), kept on the rows it changed and in the log; or, for a
+     * write of several changes, who made the last change that touched each row (by its path without `$.`)
+     */
+    readonly actor?: string | ((path: string) => string | undefined);
     /** The revision the namespace is at after the write, for a writer that numbers its own changes (an authority); the next one by default */
     readonly revision?: number;
     /** Whether to log the rows the write changed in `state_change`; true by default (an authority logs its own changes) */
@@ -58,7 +63,8 @@ export const splitUserState = (path: string): boolean => path === 'data' || /^da
  * Postgres"). Which objects are split into rows is the `split` rule; everything below a value row is that row's value,
  * so a change rewrites only the rows under its path. Rows keep their position among their siblings, so a namespace
  * reads back in the key order it was written in. Every write that changes a row takes the namespace's next revision
- * (under a lock on its head), and logs each row it set or deleted in `state_change`
+ * (under a lock on its head), and logs each row it set or deleted in `state_change`. Each row it writes and each log row
+ * keep the write's `actor`
  */
 export class PgStateStore {
     constructor(private readonly split: (path: string) => boolean = splitUserState) {}
@@ -128,18 +134,19 @@ export class PgStateStore {
         if (changed.length === 0 && removed.length === 0 && options.revision === undefined) return head;
         const revision = options.revision ?? head + 1;
         const logged = options.log !== false;
+        const actorAt = (path: string): string | null => (typeof options.actor === 'function' ? options.actor(path) : options.actor) ?? null;
         let seq = 0;
         for (const row of removed) {
             await tx.query('DELETE FROM state_node WHERE address = $1 AND path = $2', [place.address, row.path]);
-            if (logged && !after.has(row.path)) await this.log(tx, place, revision, (seq += 1), options.id, row.path, 'delete', null);
+            if (logged && !after.has(row.path)) await this.log(tx, place, revision, (seq += 1), options.id, row.path, 'delete', null, actorAt(row.path));
         }
         for (const row of changed) {
             await tx.query(
-                `INSERT INTO state_node (workspace_id, address, path, parent, position, kind, value, revision, epoch) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                 ON CONFLICT (address, path) DO UPDATE SET workspace_id = EXCLUDED.workspace_id, parent = EXCLUDED.parent, position = EXCLUDED.position, kind = EXCLUDED.kind, value = EXCLUDED.value, revision = EXCLUDED.revision, epoch = EXCLUDED.epoch`,
-                [place.workspaceId, place.address, row.path, row.parent, row.position, row.kind, row.value === null ? null : JSON.stringify(row.value), revision, options.epoch ?? 0]
+                `INSERT INTO state_node (workspace_id, address, path, parent, position, kind, value, revision, epoch, actor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                 ON CONFLICT (address, path) DO UPDATE SET workspace_id = EXCLUDED.workspace_id, parent = EXCLUDED.parent, position = EXCLUDED.position, kind = EXCLUDED.kind, value = EXCLUDED.value, revision = EXCLUDED.revision, epoch = EXCLUDED.epoch, actor = EXCLUDED.actor`,
+                [place.workspaceId, place.address, row.path, row.parent, row.position, row.kind, row.value === null ? null : JSON.stringify(row.value), revision, options.epoch ?? 0, actorAt(row.path)]
             );
-            if (logged) await this.log(tx, place, revision, (seq += 1), options.id, row.path, 'set', row.value);
+            if (logged) await this.log(tx, place, revision, (seq += 1), options.id, row.path, 'set', row.value, actorAt(row.path));
         }
         await tx.query('UPDATE namespace_head SET revision = $2, durable_revision = $2, updated_at = now() WHERE address = $1', [place.address, revision]);
         return revision;
@@ -188,8 +195,8 @@ export class PgStateStore {
         return { revision: Number(row?.revision ?? 0), epoch: Number(row?.epoch ?? 0) };
     }
 
-    private async log(tx: Queryable, place: StatePlace, revision: number, seq: number, id: string | undefined, path: string, op: 'set' | 'delete', value: Json): Promise<void> {
-        await tx.query('INSERT INTO state_change (workspace_id, address, revision, seq, id, path, op, value) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [
+    private async log(tx: Queryable, place: StatePlace, revision: number, seq: number, id: string | undefined, path: string, op: 'set' | 'delete', value: Json, actor: string | null): Promise<void> {
+        await tx.query('INSERT INTO state_change (workspace_id, address, revision, seq, id, path, op, value, actor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [
             place.workspaceId,
             place.address,
             revision,
@@ -197,7 +204,8 @@ export class PgStateStore {
             id ?? null,
             path,
             op,
-            value === null ? null : JSON.stringify(value)
+            value === null ? null : JSON.stringify(value),
+            actor
         ]);
     }
 }

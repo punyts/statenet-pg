@@ -50,6 +50,8 @@ export interface NamespaceSave {
     readonly after: JsonObject;
     /** The revision the save brings the namespace to */
     readonly revision: number;
+    /** The changes the save brings, oldest first, each with its `actor`: for a read model that keeps who changed what */
+    readonly changes: readonly RevisedChange[];
 }
 
 /** A node of the statenet as the directory lists it */
@@ -103,6 +105,22 @@ export class PgDirectory {
         return rows.map((row) => ({ id: row.id, role: row.role, region: row.region, endpoint: row.endpoint, publicKey: row.public_key, ...(row.parent !== null && { parent: row.parent }), capacity: row.capacity, protocol: row.protocol, ...(row.group_name !== '' && { group: row.group_name }) }));
     }
 }
+
+/**
+ * Who made the newest of a save's changes that wrote a row: one at the row's path, below it, or above it (a change of
+ * an ancestor rewrites it, a merge only when it has the row's key). Row paths are state paths without `$.`
+ */
+const actorOfRow = (changes: readonly RevisedChange[], row: string): string | undefined => {
+    for (let index = changes.length - 1; index >= 0; index--) {
+        const change = changes[index] as RevisedChange;
+        const path = change.path === '$' ? '' : change.path.slice(2);
+        if (path === row || path.startsWith(`${row}.`)) return change.actor;
+        // above the row: it rewrote the row, but for a merge that left the row's key out
+        const below = path === '' ? row : row.startsWith(`${path}.`) ? row.slice(path.length + 1) : undefined;
+        if (below !== undefined && (change.op !== 'merge' || Object.hasOwn((change.value ?? {}) as object, below.split('.')[0] as string))) return change.actor;
+    }
+    return undefined;
+};
 
 /**
  * A namespace an owner node holds, in `state_node`, `state_change` and `namespace_head`, refusing saves from an older
@@ -178,13 +196,13 @@ export class PgEpochStorage implements EpochStorage {
                 if (head === undefined) return undefined;
                 const read = await this.store.read(tx, address);
                 const log = (
-                    await tx.query<{ revision: string | number; id: string; path: string; op: RevisedChange['op']; value: RevisedChange['value'] | null }>(
-                        'SELECT revision, id, path, op, value FROM state_change WHERE address = $1 AND seq = 0 ORDER BY revision DESC LIMIT $2',
+                    await tx.query<{ revision: string | number; id: string; path: string; op: RevisedChange['op']; value: RevisedChange['value'] | null; actor: string | null }>(
+                        'SELECT revision, id, path, op, value, actor FROM state_change WHERE address = $1 AND seq = 0 ORDER BY revision DESC LIMIT $2',
                         [address, this.logLength]
                     )
                 ).rows
                     .reverse()
-                    .map((row) => ({ id: row.id, path: row.path, op: row.op, base: 0, revision: Number(row.revision), ...(row.op === 'delete' ? {} : { value: row.value as RevisedChange['value'] }) }) as RevisedChange);
+                    .map((row) => ({ id: row.id, path: row.path, op: row.op, base: 0, revision: Number(row.revision), ...(row.op === 'delete' ? {} : { value: row.value as RevisedChange['value'] }), ...(row.actor === null ? {} : { actor: row.actor }) }) as RevisedChange);
                 return {
                     state: (read.value ?? {}) as StoredNamespace['state'],
                     revision: Number(head.revision),
@@ -229,15 +247,16 @@ export class PgEpochStorage implements EpochStorage {
         const landed = { revision: from, ...(head?.serial === null || head?.serial === undefined ? {} : { serial: Number(head.serial) }) };
         // a save sent again (after an aggregate restarted, or over another relay) is what landed: nothing to write
         if (epoch === current && (from > 0 || landed.serial !== undefined) && isResave(stored, landed)) return;
+        const fresh = stored.log.filter((logged) => logged.revision > from);
         if (this.onSave !== undefined) {
             const before: Record<string, JsonObject | undefined> = {};
             for (const key of this.onSave.read) before[key] = (await this.store.read(tx, address, key)).value;
-            await this.onSave.run(tx, { workspaceId, address, before, after: stored.state as JsonObject, revision: stored.revision });
+            await this.onSave.run(tx, { workspaceId, address, before, after: stored.state as JsonObject, revision: stored.revision, changes: fresh });
         }
-        await this.store.write(tx, { workspaceId, address }, '', stored.state as JsonObject, { revision: stored.revision, log: false, epoch });
+        await this.store.write(tx, { workspaceId, address }, '', stored.state as JsonObject, { revision: stored.revision, log: false, epoch, actor: (path) => actorOfRow(fresh, path) });
         // the authority's own changes are the log, for catch-up and audit (seq 0; the store's row log uses 1 and up)
-        for (const change of stored.log.filter((logged) => logged.revision > from)) {
-            await tx.query('INSERT INTO state_change (workspace_id, address, revision, seq, epoch, id, path, op, value) VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING', [
+        for (const change of fresh) {
+            await tx.query('INSERT INTO state_change (workspace_id, address, revision, seq, epoch, id, path, op, value, actor) VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING', [
                 workspaceId,
                 address,
                 change.revision,
@@ -245,7 +264,8 @@ export class PgEpochStorage implements EpochStorage {
                 change.id,
                 change.path,
                 change.op,
-                change.value === undefined ? null : JSON.stringify(change.value)
+                change.value === undefined ? null : JSON.stringify(change.value),
+                change.actor ?? null
             ]);
         }
         const requests = stored.requests ?? [];
