@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **The edge's orgs and beta follow the settings.** `Orgs` answers `invitedBy` only when a person sent the invite
+  (the server's name is a setting, filled by the edge), and `Beta` takes a function for its places and reads it each
+  time. Breaking: the `MAGNETIC_NAME` import is gone and `new Beta(db, slug, places, key)` takes `() => places`.
+  Tests: stateui-pg `server/beta.test.ts`, `orgs/orgs.test.ts`.
 - **The edge's store interfaces, and Magnetic's queries** (docs/design/statenet-seed.md, stage 5c). `@punyts/statenet-pg/edge`
   implements `@punyts/statenet/edge`'s stores and takes the SQL Magnetic's routes and pages ran (`AppMoves`,
   `EdgeDirectory`, `Lifecycle`, `PublishedPages`, `StateHeads`, orgs, permissions, connections, feedback, beta).

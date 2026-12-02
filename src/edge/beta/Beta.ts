@@ -35,10 +35,15 @@ export class Beta implements BetaStore {
         private readonly db: Database,
         /** The beta org's slug */
         readonly slug: string,
-        /** How many places; undefined for no limit */
-        readonly places: number | undefined,
+        /** How many places now, a setting; undefined for no limit */
+        private readonly placesNow: () => number | undefined,
         private readonly secretKey: string
     ) {}
+
+    /** How many places; undefined for no limit */
+    get places(): number | undefined {
+        return this.placesNow();
+    }
 
     /** The code in the beta link, `/beta/<code>`: from the server's key, so it stays the same and cannot be guessed */
     get code(): string {
@@ -52,8 +57,9 @@ export class Beta implements BetaStore {
     }
 
     async status(): Promise<BetaStatus> {
+        const places = this.places;
         const org = (await this.db.query<{ id: string; name: string }>('SELECT id::text AS id, name FROM org WHERE slug = $1', [this.slug])).rows[0];
-        return { slug: this.slug, ...(org !== undefined && { org }), taken: org === undefined ? 0 : await betaTaken(this.db, this.slug), ...(this.places !== undefined && { places: this.places }) };
+        return { slug: this.slug, ...(org !== undefined && { org }), taken: org === undefined ? 0 : await betaTaken(this.db, this.slug), ...(places !== undefined && { places }) };
     }
 
     /** The person's role in the beta org, if they are in it */
@@ -75,7 +81,8 @@ export class Beta implements BetaStore {
             );
             if (invited.rows.length > 0) return 'invited';
             const taken = await betaTaken(tx, this.slug);
-            if (this.places !== undefined && taken >= this.places) return 'full';
+            const places = this.places;
+            if (places !== undefined && taken >= places) return 'full';
             await tx.query("INSERT INTO org_member (org_id, user_id, role) VALUES ($1, $2, 'builder')", [org.id, userId]);
             await audit(tx, { orgId: org.id, actorId: userId, action: 'beta.joined', targetKind: 'user', targetId: userId, detail: { place: taken + 1 } });
             return 'joined';

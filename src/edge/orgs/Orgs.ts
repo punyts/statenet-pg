@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isUniqueViolation } from '../../index.js';
 import type { Database, Queryable } from '../../index.js';
 import { Permissions } from '../permissions/Permissions.js';
-import { atLeast, type AuditEntry, type Invitation, INVITE_DAYS, SERVER_ACTOR, MAGNETIC_NAME, type Membership, membersSubject, type Org, ORG_ROLE_RANK, OrgError, type OrgGroup, type OrgMember, type OrgRole, ownerSubject, type PendingInvite, SCIM_GROUP, SCIM_MEMBER, type OrgStore } from '@punyts/statenet/edge';
+import { atLeast, type AuditEntry, type Invitation, INVITE_DAYS, SERVER_ACTOR, type Membership, membersSubject, type Org, ORG_ROLE_RANK, OrgError, type OrgGroup, type OrgMember, type OrgRole, ownerSubject, type PendingInvite, SCIM_GROUP, SCIM_MEMBER, type OrgStore } from '@punyts/statenet/edge';
 
 /** An invite id: a UUID */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -333,8 +333,8 @@ export class Orgs implements OrgStore {
         const user = (await this.db.query<{ email: string | null; email_verified: boolean }>('SELECT email, email_verified FROM app_user WHERE id = $1', [userId])).rows[0];
         if (user?.email === null || user?.email === undefined || !user.email_verified) return [];
         const rows = (
-            await this.db.query<{ id: string; org_id: string; role: OrgRole; expires_at: Date; invited_by: string }>(
-                `SELECT i.id, i.org_id, i.role, i.expires_at, coalesce(u.name, '${MAGNETIC_NAME}') AS invited_by
+            await this.db.query<{ id: string; org_id: string; role: OrgRole; expires_at: Date; invited_by: string | null }>(
+                `SELECT i.id, i.org_id, i.role, i.expires_at, u.name AS invited_by
                    FROM org_invite i LEFT JOIN app_user u ON u.id = i.created_by
                   WHERE i.email = $1 AND i.accepted_at IS NULL AND i.declined_at IS NULL AND i.expires_at > $2
                     AND NOT EXISTS (SELECT 1 FROM org_member m WHERE m.org_id = i.org_id AND m.user_id = $3)
@@ -345,7 +345,7 @@ export class Orgs implements OrgStore {
         const invites: PendingInvite[] = [];
         for (const row of rows) {
             const org = await this.get(row.org_id);
-            if (org !== undefined) invites.push({ id: row.id, org, role: row.role, invitedBy: row.invited_by, expiresAt: row.expires_at.toISOString() });
+            if (org !== undefined) invites.push({ id: row.id, org, role: row.role, ...(row.invited_by !== null && { invitedBy: row.invited_by }), expiresAt: row.expires_at.toISOString() });
         }
         return invites;
     }
@@ -376,15 +376,15 @@ export class Orgs implements OrgStore {
     async invitation(token: string): Promise<Invitation | undefined> {
         if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return undefined;
         const invite = (
-            await this.db.query<{ org_id: string; email: string; role: OrgRole; expires_at: Date; accepted_at: Date | null; declined_at: Date | null; invited_by: string }>(
-                `SELECT i.org_id, i.email, i.role, i.expires_at, i.accepted_at, i.declined_at, coalesce(u.name, '${MAGNETIC_NAME}') AS invited_by
+            await this.db.query<{ org_id: string; email: string; role: OrgRole; expires_at: Date; accepted_at: Date | null; declined_at: Date | null; invited_by: string | null }>(
+                `SELECT i.org_id, i.email, i.role, i.expires_at, i.accepted_at, i.declined_at, u.name AS invited_by
                    FROM org_invite i LEFT JOIN app_user u ON u.id = i.created_by WHERE i.token_hash = $1`,
                 [hashOf(token)]
             )
         ).rows[0];
         if (invite === undefined || invite.accepted_at !== null || invite.declined_at !== null || invite.expires_at.getTime() <= this.now().getTime()) return undefined;
         const org = await this.get(invite.org_id);
-        return org === undefined ? undefined : { org, email: invite.email, role: invite.role, invitedBy: invite.invited_by };
+        return org === undefined ? undefined : { org, email: invite.email, role: invite.role, ...(invite.invited_by !== null && { invitedBy: invite.invited_by }) };
     }
 
     /** The org's audit log, newest first; admins and owners */
