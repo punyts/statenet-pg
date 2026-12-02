@@ -1,6 +1,6 @@
 -- The browser edge's tables (@punyts/statenet/edge; the stores are @punyts/statenet-pg/edge): people and their
 -- sign-in, orgs with their domains, policies, SSO, SAML and SCIM, permissions, owner keys and owner numbers, the agent's
--- spend and chats, payments, connections, preferences, feedback and the audit log. They run after
+-- spend and chats, payments, connections, preferences, feedback, the audit log and the workspace of each namespace. They run after
 -- STATENET_PG_MIGRATIONS. There are no users yet: a schema change edits this file and the databases are reset.
 
 -- The audit log is append only: an event is never changed or deleted, by the server or anyone else
@@ -564,3 +564,13 @@ UNION ALL
     statenet_system_owner.id,
     statenet_system_owner.id AS workspace_id
    FROM statenet_system_owner;
+
+-- The workspace each statenet namespace is in (docs/design/statenet-relays.md, "Topology, in steps", 3): the node that
+-- takes a namespace over starts it there, and the aggregate saves it there. No row-level security: only the nodes
+-- reach it, and it holds no state
+CREATE TABLE statenet_namespace (
+    address text NOT NULL,
+    workspace_id uuid NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT statenet_namespace_pkey PRIMARY KEY (address)
+);

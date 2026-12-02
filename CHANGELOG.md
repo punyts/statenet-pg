@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **The node's stores** (docs/design/statenet-seed.md, stage 5b). `PgAuthorityKeys`, `PgOwnerStore`,
+  `PgNamespaceWorkspaces` and `aggregateStorage` (moved from Magnetic) implement `@punyts/statenet/node`'s
+  interfaces; `PgDirectory` implements `NodeDirectory` with `view` and `release`. `STATENET_AUTHORITY` is
+  exported. The `statenet_namespace` table moved from Magnetic's baseline into `edge-migrations/0001_edge.sql`.
+  Breaking: `DirectoryNode` is `@punyts/statenet/node`'s; reset the databases. Test: `src/state/nodeStores.test.ts`.
 - **`@punyts/statenet-pg/edge`, the browser edge's stores** (docs/design/statenet-seed.md, stage 5a). Magnetic's
   Postgres stores moved here whole: accounts, sessions, agent tokens, device links, orgs with domains, policies, SSO,
   SAML (`OrgSaml`, `SamlSignIn`), SCIM and sign-in rules, permissions, grants, share answers, owner keys, budgets,

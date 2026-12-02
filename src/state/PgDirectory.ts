@@ -1,6 +1,8 @@
 import { FencedError, isResave } from '@punyts/state-sync/authority';
 import type { RevisedChange } from '@punyts/state-sync';
-import type { BatchSave, EpochStorage, OwnershipRecord, OwnershipStore, StoredNamespace } from '@punyts/state-sync/authority';
+import type { BatchSave, EpochStorage, GrantKey, OwnershipRecord, OwnershipStore, StoredNamespace } from '@punyts/state-sync/authority';
+import type { DirectoryView } from '@punyts/statenet';
+import type { DirectoryNode, NodeDirectory } from '@punyts/statenet/node';
 import type { Database, Queryable } from '../db/Database.js';
 import { PgStateStore } from './PgStateStore.js';
 import type { JsonObject } from './PgStateStore.js';
@@ -38,6 +40,9 @@ export class PgOwnershipStore implements OwnershipStore {
     }
 }
 
+/** The owner of the owner_key row that signs node certificates */
+export const STATENET_AUTHORITY = 'statenet';
+
 /** The owner an address is rooted at: its first segment */
 const ownerOf = (address: string): string => address.split('/')[0] ?? address;
 
@@ -54,26 +59,13 @@ export interface NamespaceSave {
     readonly changes: readonly RevisedChange[];
 }
 
-/** A node of the statenet as the directory lists it */
-export interface DirectoryNode {
-    readonly id: string;
-    readonly role: 'owner' | 'relay' | 'aggregate';
-    readonly region?: string;
-    readonly endpoint?: string;
-    readonly publicKey?: string;
-    readonly parent?: string;
-    /** The nodes that run together (docs/design/statenet-network.md, "Groups"); '' or none for a node with none */
-    readonly group?: string;
-    readonly capacity?: number;
-    readonly protocol?: number;
-}
-
 /**
  * The nodes of the statenet in `statenet_node` (docs/design/statenet-relays.md, "The directory"): a node registers
  * when it starts and heartbeats every few seconds; `sweep` takes out the ones that missed their heartbeats. Their
- * namespaces are taken over by others once the leases run out
+ * namespaces are taken over by others once the leases run out. `view` also reads the owners' grant-signing keys from
+ * `owner_key`, a table of the edge migrations (`STATENET_EDGE_MIGRATIONS`)
  */
-export class PgDirectory {
+export class PgDirectory implements NodeDirectory {
     constructor(private readonly db: Database) {}
 
     async register(node: DirectoryNode): Promise<void> {
@@ -103,6 +95,36 @@ export class PgDirectory {
     async nodes(): Promise<DirectoryNode[]> {
         const rows = (await this.db.query<{ id: string; role: DirectoryNode['role']; region: string; endpoint: string; public_key: string; parent: string | null; capacity: number; protocol: number; group_name: string }>('SELECT id, role, region, endpoint, public_key, parent, capacity, protocol, group_name FROM statenet_node ORDER BY id')).rows;
         return rows.map((row) => ({ id: row.id, role: row.role, region: row.region, endpoint: row.endpoint, publicKey: row.public_key, ...(row.parent !== null && { parent: row.parent }), capacity: row.capacity, protocol: row.protocol, ...(row.group_name !== '' && { group: row.group_name }) }));
+    }
+
+    /** Every node, and every owner's grant-signing key but the statenet authority's own */
+    async view(): Promise<DirectoryView> {
+        const nodes = await this.nodes();
+        const keyRows = (await this.db.query<{ kid: string; owner_id: string; public_key: string; retired_at: Date | null }>('SELECT kid, owner_id, public_key, retired_at FROM owner_key WHERE owner_id <> $1', [STATENET_AUTHORITY])).rows;
+        const keys: Record<string, GrantKey> = {};
+        for (const row of keyRows) keys[row.kid] = { ownerId: row.owner_id, publicKey: row.public_key, ...(row.retired_at !== null && { retiredAt: row.retired_at.getTime() }) };
+        return {
+            nodes: nodes.map((node) => ({
+                id: node.id,
+                role: node.role,
+                region: node.region ?? '',
+                endpoint: node.endpoint ?? '',
+                ...(node.publicKey === undefined || node.publicKey === '' ? {} : { publicKey: node.publicKey }),
+                ...(node.group === undefined ? {} : { group: node.group }),
+                ...(node.parent === undefined ? {} : { parent: node.parent })
+            })),
+            owners: {},
+            keys
+        };
+    }
+
+    /** Ends the leases of what a stopping node ordered, so the others take its namespaces at once, and takes it out */
+    async release(nodeId: string): Promise<void> {
+        try {
+            await this.db.query('UPDATE namespace_owner SET lease_until = now() WHERE node = $1', [nodeId]);
+        } finally {
+            await this.db.query('DELETE FROM statenet_node WHERE id = $1', [nodeId]);
+        }
     }
 }
 

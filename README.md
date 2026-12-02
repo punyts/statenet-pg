@@ -58,6 +58,14 @@ it (never a name; null for the node's own logic). `PgEpochStorage` writes them f
 The owner numbers (`statenet_owner_number`, `statenet_system_owner`, the `statenet_owner` view) and the append-only
 audit log are in the same set. The stores never import StateUI.
 
+## The node's stores
+What `@punyts/statenet/node` declares, kept here: `PgDirectory` (the `NodeDirectory`: nodes, the view with the
+owners' grant keys, and `release`, which frees a stopping node's leases), `PgAuthorityKeys` (the certificate
+authority's key pair as the `owner_key` row of `STATENET_AUTHORITY`, sealed, made once under a database lock),
+`PgOwnerStore` (the `statenet_owner` view), `PgNamespaceWorkspaces` (the `statenet_namespace` table, which records
+the workspace of each address) and `aggregateStorage(db, onSave?)`, the aggregate's `PgEpochStorage` with each
+address's workspace read at the call. `view` and the authority's keys need the edge tables.
+
 ## Claims without a mesh
 `localClaims(db, node)` lets servers on one database hand namespaces to each other without a mesh. A server that needs
 a namespace another holds asks for it over `pg_notify` (`CLAIM_CHANNEL`); the holder saves it, lets it go and leases it
