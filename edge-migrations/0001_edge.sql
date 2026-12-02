@@ -574,3 +574,56 @@ CREATE TABLE statenet_namespace (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT statenet_namespace_pkey PRIMARY KEY (address)
 );
+
+-- Magnetic's own pages as an admin published them (docs/design/magnetic-editable.md): the assembled document and icons
+-- a page serves, the app and the parts it reaches that a person's copy is made from, the English of each text at the
+-- publish (to drop the translations of texts that changed since), and who published it when. Without a row a page is
+-- served from Magnetic's code. `json`, not `jsonb`: key order matters
+CREATE TABLE magnetic_page (
+    name text NOT NULL,
+    stamp text NOT NULL,
+    base text NOT NULL,
+    document json NOT NULL,
+    icons json NOT NULL,
+    parts json NOT NULL,
+    english json NOT NULL,
+    published_by uuid NOT NULL,
+    published_at timestamp with time zone NOT NULL,
+    CONSTRAINT magnetic_page_pkey PRIMARY KEY (name)
+);
+
+-- Where each person left a view of the editor, per app (docs/design/magnetic-statenet-diagram.md): Statenet's pan and
+-- zoom, so it opens as they left it in any browser. Keyed by person, not workspace, so it has no row-level security.
+-- `app_id` is text, as in share_answer; `value` is json, as StateUI JSON is
+CREATE TABLE editor_view (
+    user_id uuid NOT NULL,
+    app_id text NOT NULL,
+    view text NOT NULL,
+    value json NOT NULL,
+    kept_at timestamp with time zone NOT NULL,
+    CONSTRAINT editor_view_view_check CHECK ((view = ANY (ARRAY['statenet'::text, 'screens'::text]))),
+    CONSTRAINT editor_view_pkey PRIMARY KEY (user_id, app_id, view)
+);
+
+-- An app being moved from a person's own workspace into an org's (`AppMoves`): written before its parts are
+-- copied, given what the copy made (`copied`), marked `moved` in the transaction that moves its preview errors, chats and
+-- links, and deleted once the personal app is. A move tried again goes on from where its row says it stopped
+CREATE TABLE app_move (
+    user_id uuid NOT NULL,
+    app_id text NOT NULL,
+    org_id uuid NOT NULL,
+    copied json,
+    moved boolean NOT NULL DEFAULT false,
+    started_at timestamp with time zone NOT NULL,
+    CONSTRAINT app_move_pkey PRIMARY KEY (user_id, app_id)
+);
+
+-- The system and seed owners: Magnetic's own apps (1), the demo (2), the showcase (3), the library (4) and the
+-- workspace of Magnetic's page drafts (100)
+INSERT INTO statenet_system_owner (id, name, owner_number) VALUES
+    ('00000000-0000-4000-8000-000000000000', 'Magnetic', 1),
+    ('00000000-0000-4000-8000-000000000002', 'Demo', 2),
+    ('00000000-0000-4000-8000-000000000003', 'Showcase', 3),
+    ('00000000-0000-4000-8000-000000000004', 'Library', 4),
+    ('00000000-0000-4000-8000-000000000001', 'Magnetic pages', 100);
+

@@ -2,8 +2,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { TestDatabase } from '../../testing/index.js';
 import { edgeTestDatabase } from '../testing.js';
 import { Accounts } from './Accounts.js';
-import { AgentTokens, isLoopbackRedirect } from './AgentTokens.js';
+import { AgentTokens } from './AgentTokens.js';
 import { Sessions } from './Sessions.js';
+import { isLoopbackRedirect, sessionKeyOf } from '@punyts/statenet/edge';
 
 let test: TestDatabase;
 
@@ -36,23 +37,23 @@ describe('AgentTokens', () => {
         const { userId, session } = await person();
         const tokens = new AgentTokens(test.db);
         const { verifier, challenge } = pkce();
-        const id = await tokens.ask(userId, Sessions.keyOf(session), { redirectUri: REDIRECT, challenge, state: 's1' });
+        const id = await tokens.ask(userId, sessionKeyOf(session), { redirectUri: REDIRECT, challenge, state: 's1' });
 
         // Act
-        const allowed = await tokens.allow(id, Sessions.keyOf(session));
+        const allowed = await tokens.allow(id, sessionKeyOf(session));
         const wrongVerifier = await tokens.exchange(allowed?.code, pkce().verifier, REDIRECT);
-        const allowedAgain = await tokens.allow(id, Sessions.keyOf(session));
+        const allowedAgain = await tokens.allow(id, sessionKeyOf(session));
 
         // Assert
         expect(allowed).toMatchObject({ redirectUri: REDIRECT, state: 's1' });
         expect(wrongVerifier).toBeUndefined();
         expect(allowedAgain).toBeUndefined();
         // the code was spent by the wrong verifier, so a second ask is needed
-        const id2 = await tokens.ask(userId, Sessions.keyOf(session), { redirectUri: REDIRECT, challenge, state: 's2' });
-        const code = (await tokens.allow(id2, Sessions.keyOf(session)))?.code;
+        const id2 = await tokens.ask(userId, sessionKeyOf(session), { redirectUri: REDIRECT, challenge, state: 's2' });
+        const code = (await tokens.allow(id2, sessionKeyOf(session)))?.code;
         expect(await tokens.exchange(code, verifier, 'http://127.0.0.1:1/other')).toBeUndefined();
-        const id3 = await tokens.ask(userId, Sessions.keyOf(session), { redirectUri: REDIRECT, challenge, state: 's3' });
-        const pair = await tokens.exchange((await tokens.allow(id3, Sessions.keyOf(session)))?.code, verifier, REDIRECT);
+        const id3 = await tokens.ask(userId, sessionKeyOf(session), { redirectUri: REDIRECT, challenge, state: 's3' });
+        const pair = await tokens.exchange((await tokens.allow(id3, sessionKeyOf(session)))?.code, verifier, REDIRECT);
         expect(pair?.expiresIn).toBe(3600);
         expect(await tokens.find(pair?.accessToken)).toEqual({ userId, agentId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
     });
@@ -62,10 +63,10 @@ describe('AgentTokens', () => {
         const { userId, session, sessions } = await person();
         const other = await sessions.start(userId);
         const tokens = new AgentTokens(test.db);
-        const id = await tokens.ask(userId, Sessions.keyOf(session), { redirectUri: REDIRECT, challenge: pkce().challenge, state: '' });
+        const id = await tokens.ask(userId, sessionKeyOf(session), { redirectUri: REDIRECT, challenge: pkce().challenge, state: '' });
 
         // Act
-        const allowed = await tokens.allow(id, Sessions.keyOf(other));
+        const allowed = await tokens.allow(id, sessionKeyOf(other));
 
         // Assert
         expect(allowed).toBeUndefined();
@@ -77,8 +78,8 @@ describe('AgentTokens', () => {
         const { userId, session } = await person(() => now);
         const tokens = new AgentTokens(test.db, () => now);
         const { verifier, challenge } = pkce();
-        const id = await tokens.ask(userId, Sessions.keyOf(session), { redirectUri: REDIRECT, challenge, state: '' });
-        const first = await tokens.exchange((await tokens.allow(id, Sessions.keyOf(session)))?.code, verifier, REDIRECT);
+        const id = await tokens.ask(userId, sessionKeyOf(session), { redirectUri: REDIRECT, challenge, state: '' });
+        const first = await tokens.exchange((await tokens.allow(id, sessionKeyOf(session)))?.code, verifier, REDIRECT);
         const agentId = (await tokens.find(first?.accessToken))?.agentId;
 
         // Act
@@ -99,8 +100,8 @@ describe('AgentTokens', () => {
         const { userId, session, sessions } = await person();
         const tokens = new AgentTokens(test.db);
         const { verifier, challenge } = pkce();
-        const id = await tokens.ask(userId, Sessions.keyOf(session), { redirectUri: REDIRECT, challenge, state: '' });
-        const pair = await tokens.exchange((await tokens.allow(id, Sessions.keyOf(session)))?.code, verifier, REDIRECT);
+        const id = await tokens.ask(userId, sessionKeyOf(session), { redirectUri: REDIRECT, challenge, state: '' });
+        const pair = await tokens.exchange((await tokens.allow(id, sessionKeyOf(session)))?.code, verifier, REDIRECT);
 
         // Act
         await sessions.end(session);

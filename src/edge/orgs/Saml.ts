@@ -1,37 +1,12 @@
 import type { Database } from '../../index.js';
-import type { SamlProvider } from '../auth/SamlSignIn.js';
-import { fetchIdpMetadata, isProviderUrl, MAX_METADATA_BYTES, MetadataError, parseIdpMetadata } from '@punyts/statenet/edge';
+import { fetchIdpMetadata, isProviderUrl, MAX_METADATA_BYTES, METADATA_REFRESH_HOURS, MetadataError, OrgError, type OrgSamlInput, type OrgSamlSettings, parseIdpMetadata, type SamlProvider, type OrgSamlStore } from '@punyts/statenet/edge';
 import type { IdpMetadata } from '@punyts/statenet/edge';
-import { audit, OrgError } from './Orgs.js';
+import { audit } from './Orgs.js';
 import type { Orgs } from './Orgs.js';
 
-/** How often a metadata URL is read again */
-export const METADATA_REFRESH_HOURS = 24;
 
-/** The provider name of an org's SAML identities, apart from its OpenID Connect ones (`org:<id>`) */
-export const samlIdentityProvider = (orgId: string): string => `org:${orgId}:saml`;
 
-/** An org's SAML provider as its settings show it */
-export interface OrgSamlSettings {
-    readonly metadataUrl?: string;
-    readonly entityId: string;
-    readonly ssoUrl: string;
-    readonly certificates: number;
-    readonly emailAttribute?: string;
-    readonly enabled: boolean;
-    /** When the metadata URL was last read */
-    readonly fetchedAt?: string;
-    /** Why the last read of the metadata URL failed; the last good copy is kept */
-    readonly fetchError?: string;
-}
 
-/** What an owner sets: the metadata by URL or as XML, the email attribute, and whether it is on */
-export interface OrgSamlInput {
-    readonly metadataUrl: string;
-    readonly metadataXml: string;
-    readonly emailAttribute: string;
-    readonly enabled: boolean;
-}
 
 interface Row {
     readonly metadata_url: string | null;
@@ -51,7 +26,7 @@ interface Row {
  * URL is read when the settings are saved and again every day (`refreshDue`), and a failed read keeps the last good
  * copy and shows why
  */
-export class OrgSaml {
+export class OrgSaml implements OrgSamlStore {
     constructor(
         private readonly db: Database,
         private readonly orgs: Orgs,

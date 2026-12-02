@@ -1,43 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '../../index.js';
+import { type FeedbackEntry, type FeedbackInput, type FeedbackKind, type FeedbackStore } from '@punyts/statenet/edge';
 
-/** What a person can send from the editor's bug button */
-export const FEEDBACK_KINDS = ['bug', 'comment', 'feature'] as const;
-export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
-
-/** The longest a message may be, in characters */
-export const MAX_FEEDBACK_LENGTH = 4000;
-/** How many messages one person may send in an hour */
-export const FEEDBACK_PER_HOUR = 20;
-
-export interface FeedbackInput {
-    readonly userId: string;
-    readonly kind: FeedbackKind;
-    readonly text: string;
-    readonly workspaceId?: string;
-    readonly appId?: string;
-    readonly appName?: string;
-    readonly context?: Readonly<Record<string, string>>;
-    readonly userAgent?: string;
-}
-
-/** One message, as the operator reads it */
-export interface FeedbackEntry {
-    readonly id: string;
-    readonly kind: FeedbackKind;
-    readonly text: string;
-    readonly userId: string;
-    readonly userName: string;
-    readonly email: string | null;
-    readonly appId: string | null;
-    readonly appName: string | null;
-    readonly context: Readonly<Record<string, string>>;
-    readonly userAgent: string | null;
-    readonly at: Date;
-}
 
 /** Bugs, comments and feature requests sent from the editor (`feedback`, docs/design/magnetic-feedback.md) */
-export class Feedback {
+export class Feedback implements FeedbackStore {
     constructor(
         private readonly db: Database,
         private readonly now: () => Date = () => new Date()

@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { generateGrantKey } from '@punyts/state-sync/authority';
 import type { KeyPair } from '@punyts/statenet';
-import type { SecretBox } from '@punyts/statenet/edge';
+import type { Exclusive, SecretBox } from '@punyts/statenet/edge';
 import type { AuthorityKeys, NamespaceWorkspaces, OwnerRow, OwnerStore } from '@punyts/statenet/node';
 import type { Database, Queryable } from '../db/Database.js';
 import { databaseExclusive } from '../edge/storage/exclusive.js';
-import type { Exclusive } from '../edge/storage/exclusive.js';
 import { PgEpochStorage, STATENET_AUTHORITY } from './PgDirectory.js';
 import type { NamespaceSave } from './PgDirectory.js';
 

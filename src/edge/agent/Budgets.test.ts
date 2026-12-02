@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TestDatabase } from '../../testing/index.js';
 import { edgeTestDatabase } from '../testing.js';
-import { Budgets, costOf, MODEL_PRICES, UNLISTED_PRICE } from './Budgets.js';
+import { Budgets } from './Budgets.js';
+import { costOf, MODEL_PRICES, UNLISTED_PRICE } from '@punyts/statenet/edge';
 
 describe('Budgets', () => {
     let test: TestDatabase;

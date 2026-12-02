@@ -1,19 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '../../index.js';
+import { type Credit, type CreditStore } from '@punyts/statenet/edge';
 
-/** One row of a person's ledger: a payment (+dollars), a payment's refunds (-dollars), or agent use an admin gave (+dollars) */
-export interface Credit {
-    readonly id: string;
-    readonly kind: 'payment' | 'refund' | 'gift';
-    readonly dollars: number;
-    readonly at: Date;
-}
 
 /**
  * What each person bought of agent use (`agent_credit`, docs/design/magnetic-payments.md): payments keyed by their
  * checkout session and refunds by their payment intent, so the same news from the provider twice adds nothing
  */
-export class Credits {
+export class Credits implements CreditStore {
     constructor(private readonly db: Database) {}
 
     /** Adds a paid checkout session; false when it was added before or the person is unknown */

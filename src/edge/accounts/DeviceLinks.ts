@@ -1,8 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Database } from '../../index.js';
+import { DEVICE_LINK_MINUTES, type DeviceLinkStore } from '@punyts/statenet/edge';
 
-/** How long a sign-in link for another device lasts */
-export const DEVICE_LINK_MINUTES = 10;
 const DEVICE_LINK_MS = DEVICE_LINK_MINUTES * 60 * 1000;
 
 const hashOf = (token: string): string => createHash('sha256').update(token).digest('base64url');
@@ -15,7 +14,7 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
  * one, and opening it on another device and confirming signs that device in as them. Each works once and for
  * `DEVICE_LINK_MINUTES`; the table keeps only the token's hash, and expired ones are deleted as new ones are made
  */
-export class DeviceLinks {
+export class DeviceLinks implements DeviceLinkStore {
     constructor(
         private readonly db: Database,
         private readonly now: () => Date = () => new Date()

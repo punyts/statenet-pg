@@ -2,81 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { patternContains, patternCovers, type PathPattern } from '@punyts/state';
 import { grantPattern } from '@punyts/state-sync/authority';
 import type { Database, Queryable } from '../../index.js';
-import { ORG_ROLES, type OrgRole } from '../orgs/Orgs.js';
-
-export const RIGHTS = ['read', 'request', 'write', 'share'] as const;
-export type Right = (typeof RIGHTS)[number];
-
-/** What an entry stands for in Magnetic's pages; the check never reads it */
-export type PermissionKind =
-    | 'access.view'
-    | 'access.use'
-    | 'access.edit'
-    | 'access.manage'
-    | 'open'
-    | 'creator'
-    | 'admins'
-    | 'link.view'
-    | 'link.use'
-    | 'link.remix'
-    | 'opened'
-    | 'share'
-    | 'passed'
-    | 'org-read'
-    | 'bound';
-
-/** The longest chain of entries passed on, the owner's own included (state-sync's `MAX_GRANT_DEPTH`) */
-export const MAX_DEPTH = 8;
-
-/** One permission entry (docs/design/statenet-permissions.md, "An entry") */
-export interface Permission {
-    readonly id: string;
-    /** The owner number whose tree the pattern is under */
-    readonly owner: string;
-    readonly pattern: string;
-    readonly subject: string;
-    readonly rights: readonly Right[];
-    readonly parent?: string;
-    readonly kind: PermissionKind;
-    /** The person who made it; for an opened link, who opened it */
-    readonly madeBy?: string;
-    readonly createdAt: string;
-    readonly until?: string;
-    readonly revokedAt?: string;
-    readonly revokedBy?: string;
-    /** A link's token */
-    readonly token?: string;
-    /** The app's name when a link was made */
-    readonly label?: string;
-    readonly lastUsedAt?: string;
-    /** How long a request made with it waits for a decision, in days (1 to 30), for an entry with `request` */
-    readonly requestDays?: number;
-}
-
-export interface MakeInput {
-    readonly id?: string;
-    readonly owner: string;
-    readonly pattern: string;
-    readonly subject: string;
-    readonly rights: readonly Right[];
-    readonly kind: PermissionKind;
-    readonly parent?: string;
-    readonly madeBy?: string;
-    readonly until?: Date;
-    readonly token?: string;
-    readonly label?: string;
-    readonly requestDays?: number;
-}
-
-/** Why an entry could not be made; the caller turns it into its own error */
-export class PermissionError extends Error {
-    constructor(
-        readonly status: 400 | 403 | 404,
-        message: string
-    ) {
-        super(message);
-    }
-}
+import { audit } from '../orgs/Orgs.js';
+import { type AuditEntry, groupSubject, type Holder, type MakeInput, MAX_DEPTH, membersSubject, ORG_ROLES, type OrgRole, ownerSubject, type Permission, PermissionError, type PermissionFilter, type PermissionKind, type PermissionStore, type Right, RIGHTS } from '@punyts/statenet/edge';
 
 export interface PermissionRow {
     id: string;
@@ -120,16 +47,28 @@ export function permissionOf(row: PermissionRow): Permission {
     };
 }
 
-/** The pattern of an app under its owner: its definition and the owner's own state of it */
-export const appPattern = (appId: string): string => `$.instance.${appId.toLowerCase()}`;
-/** The subject of an owner (a person or an org) by its number */
-export const ownerSubject = (number: string): string => `owner:${number}`;
-/** The subject of an org's members, or of its members with at least a role */
-export const membersSubject = (orgNumber: string, role?: OrgRole): string => (role === undefined ? `members:${orgNumber}` : `members:${orgNumber}.${role}`);
-/** The subject of an org's group */
-export const groupSubject = (orgNumber: string, groupId: string): string => `group:${orgNumber}.${groupId}`;
-/** The subject of whoever opens a link */
-export const linkSubject = (id: string): string => `link:${id}`;
+/** The condition on `p` a filter is, with its parameters */
+function whereOf(filter: PermissionFilter): { readonly where: string; readonly params: unknown[] } {
+    const params: unknown[] = [];
+    const terms: string[] = [];
+    const param = (value: unknown): string => {
+        params.push(value);
+        return `$${params.length}`;
+    };
+    if (filter.owner !== undefined) terms.push(/^[0-9]+$/.test(filter.owner) ? `p.owner = ${param(filter.owner)}::numeric` : 'false');
+    if (filter.pattern !== undefined) terms.push(`p.pattern = ${param(filter.pattern)}`);
+    if (filter.datasets === true) terms.push("p.pattern LIKE '$.data.%'");
+    if (filter.subject !== undefined) terms.push(`p.subject = ${param(filter.subject)}`);
+    if (filter.kinds !== undefined) terms.push(`p.kind = ANY(${param(filter.kinds)}::text[])`);
+    if (filter.madeBy !== undefined) terms.push(`p.made_by::text = ${param(filter.madeBy)}`);
+    if (filter.right !== undefined) terms.push(`${param(filter.right)} = ANY(p.rights)`);
+    if (filter.live === true || filter.holdingAt !== undefined) terms.push('p.revoked_at IS NULL');
+    if (filter.holdingAt !== undefined) terms.push(`(p.until IS NULL OR p.until > ${param(filter.holdingAt)})`);
+    let where = terms.length === 0 ? 'true' : terms.join(' AND ');
+    if (filter.newestFirst === true) where += ' ORDER BY p.created_at DESC, p.id';
+    if (filter.limit !== undefined) where += ` LIMIT ${param(filter.limit)}`;
+    return { where, params };
+}
 
 /** Whether an entry holds at a time: not revoked, not past its `until` */
 const holds = (entry: Pick<Permission, 'revokedAt' | 'until'>, now: Date): boolean => entry.revokedAt === undefined && (entry.until === undefined || Date.parse(entry.until) > now.getTime());
@@ -141,52 +80,97 @@ export function compiled(pattern: string): PathPattern {
     return read;
 }
 
-/** Who a person is to the table: their own number, the orgs they act for, their memberships, roles and groups */
-export interface Holder {
-    readonly userId: string;
-    readonly number: string;
-    readonly subjects: readonly string[];
-    /** The subjects that are an org a person acts for, by the org's number: they count only outside the org's own tree */
-    readonly orgSubjects: ReadonlyMap<string, string>;
-}
-
 /**
  * The permission table (docs/design/statenet-permissions.md, S14b): every right Magnetic gives is an entry here, and
  * `allows` is the one check. An entry passed on is never wider than its parent, revoking one revokes everything passed
- * on from it, and none is ever deleted. Every method takes the transaction to work in, or works on its own
+ * on from it, and none is ever deleted. Every method takes the transaction to work in, or works in the one the table
+ * is bound to (`transaction`), or on its own
  */
-export class Permissions {
+export class Permissions implements PermissionStore {
     constructor(
         private readonly db: Database,
-        private readonly now: () => Date = () => new Date()
+        private readonly now: () => Date = () => new Date(),
+        /** The transaction the table is bound to */
+        private readonly tx?: Queryable
     ) {}
 
+    at(now: Date): Permissions {
+        return new Permissions(this.db, () => now, this.tx);
+    }
+
+    transaction<T>(work: (table: Permissions) => Promise<T>): Promise<T> {
+        if (this.tx !== undefined) return work(this);
+        return this.db.transaction((tx) => work(new Permissions(this.db, this.now, tx)));
+    }
+
+    /** The entries a filter takes */
+    held(filter: PermissionFilter, tx: Queryable = this.tx ?? this.db): Promise<Permission[]> {
+        const { where, params } = whereOf(filter);
+        return this.find(where, params, tx);
+    }
+
+    /** Revokes every live entry a filter takes, with everything passed on from them */
+    revokeAll(filter: PermissionFilter, by: string | undefined, tx: Queryable = this.tx ?? this.db): Promise<string[]> {
+        const { newestFirst: _newest, limit: _limit, ...taken } = filter;
+        const { where, params } = whereOf(taken);
+        return this.revokeWhere(where, params, by, tx);
+    }
+
+    /** The entries under an owner's tree and the ones a person made, newest first, without the ones that come with an org or an app */
+    sharedBy(owner: string, userId: string, tx: Queryable = this.tx ?? this.db): Promise<Permission[]> {
+        return this.find("(p.owner::text = $1 OR p.made_by::text = $2) AND p.kind NOT IN ('admins', 'creator', 'bound') ORDER BY p.created_at DESC, p.id LIMIT 500", [owner, userId.toLowerCase()], tx);
+    }
+
+    /** The ids of the entries revoked after a time */
+    async revokedSince(since: Date, tx: Queryable = this.tx ?? this.db): Promise<string[]> {
+        return (await tx.query<{ id: string }>('SELECT id::text FROM permission WHERE revoked_at IS NOT NULL AND revoked_at > $1', [since])).rows.map((row) => row.id);
+    }
+
+    /** Sets how long requests wait on the live `bound` entries of a pattern */
+    async setRequestDays(owner: string, pattern: string, days: number, tx: Queryable = this.tx ?? this.db): Promise<void> {
+        await tx.query("UPDATE permission SET request_days = $3 WHERE kind = 'bound' AND owner::text = $1 AND pattern = $2 AND revoked_at IS NULL", [owner, pattern, days]);
+    }
+
+    /** Gives whoever made an app its management (a `creator` entry), once */
+    async ensureCreator(owner: string, pattern: string, userId: string, tx: Queryable = this.tx ?? this.db): Promise<void> {
+        const number = (await tx.query<{ number: string }>('SELECT owner_number::text AS number FROM app_user WHERE id::text = $1', [userId])).rows[0]?.number;
+        if (number === undefined) return;
+        const subject = ownerSubject(number);
+        const held = await this.find("p.owner = $1::numeric AND p.pattern = $2 AND p.subject = $3 AND p.kind = 'creator' AND p.revoked_at IS NULL", [owner, pattern, subject], tx);
+        if (held.length === 0) await this.make({ owner, pattern, subject, rights: ['read', 'write', 'share'], kind: 'creator', madeBy: userId }, tx);
+    }
+
+    /** Writes one event to the org's audit log, in the table's transaction when it is in one */
+    async audit(entry: AuditEntry, tx: Queryable = this.tx ?? this.db): Promise<void> {
+        await audit(tx, entry);
+    }
+
     /** The owner number of a person, an org, or a workspace (its owner's) by id */
-    async numberOf(id: string, tx: Queryable = this.db): Promise<string | undefined> {
+    async numberOf(id: string, tx: Queryable = this.tx ?? this.db): Promise<string | undefined> {
         return (await tx.query<{ number: string }>('SELECT number::text FROM statenet_owner WHERE id::text = $1 OR workspace_id::text = $1 ORDER BY kind DESC LIMIT 1', [id.toLowerCase()])).rows[0]?.number;
     }
 
     /** The workspace that is an owner number's tree */
-    async workspaceOf(number: string, tx: Queryable = this.db): Promise<string | undefined> {
+    async workspaceOf(number: string, tx: Queryable = this.tx ?? this.db): Promise<string | undefined> {
         return (await tx.query<{ id: string }>('SELECT coalesce(workspace_id, id)::text AS id FROM statenet_owner WHERE number = $1::bigint', [number])).rows[0]?.id;
     }
 
     /** One entry by id */
-    async get(id: string, tx: Queryable = this.db): Promise<Permission | undefined> {
+    async get(id: string, tx: Queryable = this.tx ?? this.db): Promise<Permission | undefined> {
         if (!/^[0-9a-f-]{36}$/i.test(id)) return undefined;
         const row = (await tx.query<PermissionRow>(`SELECT ${PERMISSION_COLUMNS} FROM permission p WHERE p.id = $1`, [id])).rows[0];
         return row === undefined ? undefined : permissionOf(row);
     }
 
     /** Which of these entries are revoked (revoking an entry revokes everything passed on from it) */
-    async revokedAmong(ids: readonly string[], tx: Queryable = this.db): Promise<ReadonlySet<string>> {
+    async revokedAmong(ids: readonly string[], tx: Queryable = this.tx ?? this.db): Promise<ReadonlySet<string>> {
         const valid = ids.filter((id) => /^[0-9a-f-]{36}$/i.test(id));
         if (valid.length === 0) return new Set();
         return new Set((await tx.query<{ id: string }>('SELECT id::text AS id FROM permission WHERE id = ANY($1::uuid[]) AND revoked_at IS NOT NULL', [valid])).rows.map((row) => row.id));
     }
 
     /** Entries matching a condition on `p` */
-    async find(where: string, params: readonly unknown[], tx: Queryable = this.db): Promise<Permission[]> {
+    async find(where: string, params: readonly unknown[], tx: Queryable = this.tx ?? this.db): Promise<Permission[]> {
         return (await tx.query<PermissionRow>(`SELECT ${PERMISSION_COLUMNS} FROM permission p WHERE ${where}`, params)).rows.map(permissionOf);
     }
 
@@ -195,7 +179,7 @@ export class Permissions {
      * owner, with a pattern its parent's contains, no more rights and no later `until`; its `until` is cut to its
      * parent's
      */
-    async make(input: MakeInput, tx: Queryable = this.db): Promise<Permission> {
+    async make(input: MakeInput, tx: Queryable = this.tx ?? this.db): Promise<Permission> {
         const now = this.now();
         const pattern = compiled(input.pattern);
         if (input.rights.length === 0 || !input.rights.every((right) => (RIGHTS as readonly string[]).includes(right))) throw new PermissionError(400, 'Rights are read, request, write and share.');
@@ -227,7 +211,7 @@ export class Permissions {
      * an owner's apps ending (an `opened` or `access.*` entry) ends their `bound` entries under that owner too
      * (`endBound`)
      */
-    async revoke(id: string, by: string | undefined, tx: Queryable = this.db): Promise<string[]> {
+    async revoke(id: string, by: string | undefined, tx: Queryable = this.tx ?? this.db): Promise<string[]> {
         const rows = (
             await tx.query<{ id: string; owner: string; subject: string; kind: string }>(
                 `WITH RECURSIVE tree AS (SELECT id FROM permission WHERE id = $1 UNION SELECT p.id FROM permission p JOIN tree ON p.parent = tree.id)
@@ -246,7 +230,7 @@ export class Permissions {
      * `opened` or `access.*` entry there: they write the owner's datasets only while they can open its apps. Answers
      * the ids revoked
      */
-    async endBound(owner: string, subject: string, by: string | undefined, tx: Queryable = this.db): Promise<string[]> {
+    async endBound(owner: string, subject: string, by: string | undefined, tx: Queryable = this.tx ?? this.db): Promise<string[]> {
         return (
             await tx.query<{ id: string }>(
                 `UPDATE permission b SET revoked_at = $3, revoked_by = $4
@@ -260,7 +244,7 @@ export class Permissions {
     }
 
     /** Revokes every entry matching a condition on `p`, with everything passed on from them */
-    async revokeWhere(where: string, params: readonly unknown[], by: string | undefined, tx: Queryable = this.db): Promise<string[]> {
+    async revokeWhere(where: string, params: readonly unknown[], by: string | undefined, tx: Queryable = this.tx ?? this.db): Promise<string[]> {
         const ids = (await tx.query<{ id: string }>(`SELECT p.id::text FROM permission p WHERE p.revoked_at IS NULL AND ${where}`, params)).rows.map((row) => row.id);
         const revoked: string[] = [];
         for (const id of ids) revoked.push(...(await this.revoke(id, by, tx)));
@@ -268,7 +252,7 @@ export class Permissions {
     }
 
     /** An entry and its ancestors, the entry first */
-    async chain(id: string, tx: Queryable = this.db): Promise<Permission[]> {
+    async chain(id: string, tx: Queryable = this.tx ?? this.db): Promise<Permission[]> {
         if (!/^[0-9a-f-]{36}$/i.test(id)) return [];
         return (
             await tx.query<PermissionRow & { depth: number }>(
@@ -281,7 +265,7 @@ export class Permissions {
     }
 
     /** Who a person is to the table */
-    async holder(userId: string, tx: Queryable = this.db): Promise<Holder | undefined> {
+    async holder(userId: string, tx: Queryable = this.tx ?? this.db): Promise<Holder | undefined> {
         const number = (await tx.query<{ number: string }>('SELECT owner_number::text AS number FROM app_user WHERE id::text = $1', [userId])).rows[0]?.number;
         if (number === undefined) return undefined;
         const orgs = (
@@ -310,7 +294,7 @@ export class Permissions {
      * they act for (outside its own tree), a membership, role or group of theirs, or everyone; their pattern covers the
      * path; they and their ancestors hold
      */
-    async holding(holder: Holder, owner: string, path: string, tx: Queryable = this.db): Promise<Permission[]> {
+    async holding(holder: Holder, owner: string, path: string, tx: Queryable = this.tx ?? this.db): Promise<Permission[]> {
         const now = this.now();
         const subjects = holder.subjects.filter((subject) => holder.orgSubjects.get(subject) !== owner);
         const candidates = (
@@ -327,7 +311,7 @@ export class Permissions {
     }
 
     /** `allows(subject, owner, path, right)`: the owner holds everything; anyone else needs an entry that holds */
-    async allows(userId: string, owner: string, path: string, right: Right, tx: Queryable = this.db): Promise<boolean> {
+    async allows(userId: string, owner: string, path: string, right: Right, tx: Queryable = this.tx ?? this.db): Promise<boolean> {
         const holder = await this.holder(userId, tx);
         if (holder === undefined) return false;
         if (holder.number === owner) return true;
@@ -335,7 +319,7 @@ export class Permissions {
     }
 
     /** Records that an entry was used to sign a token */
-    async used(id: string, tx: Queryable = this.db): Promise<void> {
+    async used(id: string, tx: Queryable = this.tx ?? this.db): Promise<void> {
         await tx.query('UPDATE permission SET last_used_at = $2 WHERE id = $1', [id, this.now()]);
     }
 }

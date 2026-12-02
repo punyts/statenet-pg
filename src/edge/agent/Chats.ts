@@ -1,25 +1,10 @@
 import type { Database } from '../../index.js';
+import { CHAT_SOURCE, type ChatEntry, type ToolLine, type TurnOutcome, type ChatStore } from '@punyts/statenet/edge';
 
-/** One tool call of an agent turn, as the activity drawer lists it */
-export interface ToolLine {
-    readonly name: string;
-    readonly summary: string;
-    readonly ok: boolean;
-    readonly result: string;
-}
-
-/** How a turn ended */
-export type TurnOutcome = 'finished' | 'stopped' | 'limit' | 'refused' | 'failed' | 'budget';
-
-export type ChatEntry =
-    | { readonly role: 'person'; readonly text: string; readonly at: string }
-    | { readonly role: 'agent'; readonly text: string; readonly at: string; readonly tools: readonly ToolLine[]; readonly outcome: TurnOutcome; readonly message?: string };
 
 /** The most entries kept per app */
 const KEEP = 100;
 
-/** The source kind of chat entries in the embedding index; an entry's source id is its id */
-export const CHAT_SOURCE = 'chat';
 
 interface ChatRow {
     role: 'person' | 'agent';
@@ -40,7 +25,7 @@ function entryOf(row: ChatRow): ChatEntry {
  * The chat of each person with the agent about each app of a workspace (`chat_entry`). Every entry is kept; a read
  * gives the last 100, oldest first. Today the workspace is the person's own, so both ids are the user's
  */
-export class Chats {
+export class Chats implements ChatStore {
     constructor(
         private readonly db: Database,
         /** Queues each new entry's embedding, for the agent's recall of earlier chats */

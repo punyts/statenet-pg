@@ -1,38 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Database } from '../../index.js';
-import { appPattern, linkSubject, ownerSubject, PERMISSION_COLUMNS, permissionOf, Permissions, type PermissionRow } from '../permissions/Permissions.js';
+import { PERMISSION_COLUMNS, permissionOf, Permissions, type PermissionRow } from '../permissions/Permissions.js';
+import { appPattern, type Grant, type GrantRight, linkSubject, ownerSubject, type SharedAccess, type GrantStore } from '@punyts/statenet/edge';
 
-/**
- * What a share link gives the person who opens it:
- * - `view`: the owner's app, live and read only;
- * - `use`: their own instance of the app, so they can type into it and keep their own data;
- * - `remix`: a copy of the app in their own workspace, theirs to change
- */
-export type GrantRight = 'view' | 'use' | 'remix';
 
-export const GRANT_RIGHTS: readonly GrantRight[] = ['use', 'view', 'remix'];
 
-/** A right on one app given to anyone with the link. Signing in is still needed, so every visit has a user behind it */
-export interface Grant {
-    readonly id: string;
-    /** The random token in the link, 24 bytes in base64url */
-    readonly token: string;
-    readonly ownerId: string;
-    readonly appId: string;
-    /** The app's name when the link was made, for the pages of people who open it */
-    readonly appName: string;
-    readonly right: GrantRight;
-    readonly createdAt: string;
-    readonly revokedAt?: string;
-    /** The people who opened the link, by user id, with when they first did */
-    readonly members: Readonly<Record<string, string>>;
-}
 
-/** What a person may do with an app that is not theirs, through the links they opened */
-export type SharedAccess =
-    /** `usedBefore`: a live `view` of a person whose `use` link of the app was revoked, so their browser deletes what it kept of their own instance */
-    | { readonly live: Grant & { readonly right: 'view' | 'use'; readonly entry: string }; readonly usedBefore?: true }
-    | { readonly revoked: Grant & { readonly right: 'view' | 'use' } };
 
 const TOKEN = /^[A-Za-z0-9_-]{32}$/;
 const LINK_KINDS = ['link.view', 'link.use', 'link.remix'];
@@ -76,7 +49,7 @@ function grantOf(row: LinkRow): Grant {
  * opened it. A revoked entry is kept, so the people who opened it can be told, and their browsers can delete what they
  * kept of the app, when they come back. `ownerId` is the workspace the app lives in
  */
-export class Grants {
+export class Grants implements GrantStore {
     private readonly permissions: Permissions;
 
     constructor(

@@ -1,12 +1,10 @@
 import type { Database } from '../../index.js';
-import { domainOf } from './Domains.js';
 import type { OrgDomains } from './Domains.js';
 import { audit } from './Orgs.js';
 import type { OrgPolicies } from './Policies.js';
 import type { ScimDirectory } from './Scim.js';
+import { domainOf, SSO_REQUIRED, type SignInRuleStore } from '@punyts/statenet/edge';
 
-/** Said to someone at an org's domain who tries to sign in another way while the org requires its own provider */
-export const SSO_REQUIRED = 'Your organisation signs you in through its own account. Enter your work email under "Sign in with your email".';
 
 /**
  * What an org's policies say about signing in: `requireSso` lets people at the org's verified domains in only through
@@ -15,7 +13,7 @@ export const SSO_REQUIRED = 'Your organisation signs you in through its own acco
  * that verified email instead, and `autoJoin` joins nobody else (docs/design/magnetic-scim.md). Every sign-in of an
  * org's member is written to that org's audit log
  */
-export class SignInRules {
+export class SignInRules implements SignInRuleStore {
     constructor(
         private readonly db: Database,
         private readonly domains: OrgDomains,

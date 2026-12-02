@@ -1,81 +1,14 @@
 import { report } from '@punyts/core';
 import type { Database } from '../../index.js';
-import { atLeast, audit, MAGNETIC, OrgError } from './Orgs.js';
-import type { OrgRole } from './Orgs.js';
+import { audit } from './Orgs.js';
+import { atLeast, isWebDomain, MAGNETIC, MAX_WEB_DOMAINS, OrgError, type OrgPolicy, type OrgRole, POLICY_SWITCHES, type PolicyChange, policyOf, type OrgPolicyStore } from '@punyts/statenet/edge';
 
-/** What an org allows, beyond roles and access lists */
-export interface OrgPolicy {
-    /** Whether the org's members may keep apps in their own workspace; default on */
-    readonly personalWorkspaces: boolean;
-    /** Whether share links to the org's apps open for people outside the org; default off */
-    readonly externalLinks: boolean;
-    /** Whether someone with a verified email at a verified domain of the org joins it as a member when they sign in; default off */
-    readonly autoJoin: boolean;
-    /** Whether people at the org's verified domains may sign in only through its own provider; default off */
-    readonly requireSso: boolean;
-    /** Whether grants of the members' state in the org's apps may go only to people in the org; default off */
-    readonly grantsInOrg: boolean;
-    /** Whether the org's apps may call outside APIs through its connections; default on */
-    readonly connections: boolean;
-    /** Whether the agent may use the web tools the server offers (web_fetch, web_search) in the org's apps; default on */
-    readonly agentWeb: boolean;
-    /** The only host names (and their subdomains) the agent's web tools reach in the org's apps; absent for any */
-    readonly agentWebDomains?: readonly string[];
-    /** The agent models the org's people may pick in its apps; absent for every model the server offers */
-    readonly agentModels?: readonly string[];
-    /** Days chats in the org's apps, and the state of people no longer in the org, are kept; absent to keep them */
-    readonly retentionDays?: number;
-    /** Dollars the agent may spend in the org's apps per UTC month; absent for no org limit (each person's own still holds) */
-    readonly monthlyBudget?: number;
-    /** Whether people's devices may take write tokens over the org's state (docs/design/statenet-write-token.md); default on */
-    readonly deviceTokens: boolean;
-    /** The most hours a token taken for offline use lasts, 1 to 24; absent for the server's 24 */
-    readonly tokenOfflineHours?: number;
-}
 
-export const DEFAULT_POLICY: OrgPolicy = { personalWorkspaces: true, externalLinks: false, autoJoin: false, requireSso: false, grantsInOrg: false, connections: true, agentWeb: true, deviceTokens: true };
 
-/** A change of policies: a value to set, or `null` to go back to the default */
-export type PolicyChange = { -readonly [K in keyof OrgPolicy]?: OrgPolicy[K] | null };
 
-const SWITCHES = ['personalWorkspaces', 'externalLinks', 'autoJoin', 'requireSso', 'grantsInOrg', 'connections', 'agentWeb', 'deviceTokens'] as const;
 
-/** The most host names in `agentWebDomains`: the API's domain lists grow every web request */
-export const MAX_WEB_DOMAINS = 50;
-/**
- * A public host name in lower-case ASCII: two or more labels of letters, digits and inner hyphens, the last letters
- * only or an internationalised name in its `xn--` form (no IP address, no single-label name)
- */
-const HOST_NAME = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
 
-/** Whether a text is a host name the web tools may be narrowed to, such as `docs.example.com` */
-export function isWebDomain(text: string): boolean {
-    return HOST_NAME.test(text) && !text.endsWith('.localhost') && !text.endsWith('.local') && !text.endsWith('.internal');
-}
 
-/**
- * The policies stored for an org, over the defaults; anything unreadable is left at its default, but for the agent's
- * sites, which fail closed: an entry that is not a host name is dropped, and a list with none left turns the web tools
- * off rather than letting them reach any site
- */
-function policyOf(stored: unknown, orgId: string): OrgPolicy {
-    const record = typeof stored === 'object' && stored !== null ? (stored as Record<string, unknown>) : {};
-    const policy: { -readonly [K in keyof OrgPolicy]: OrgPolicy[K] } = { ...DEFAULT_POLICY };
-    for (const name of SWITCHES) if (typeof record[name] === 'boolean') policy[name] = record[name];
-    if (Array.isArray(record['agentModels']) && record['agentModels'].every((model) => typeof model === 'string')) policy.agentModels = record['agentModels'];
-    if (record['agentWebDomains'] !== undefined) {
-        const listed: unknown[] = Array.isArray(record['agentWebDomains']) ? record['agentWebDomains'] : [record['agentWebDomains']];
-        const kept = listed.filter((domain): domain is string => typeof domain === 'string' && isWebDomain(domain));
-        // The count only, never the entries
-        if (kept.length < listed.length) report('magnetic.orgs', 'Org policy lists agent sites that are not host names', { orgId, dropped: listed.length - kept.length });
-        if (kept.length > 0) policy.agentWebDomains = kept;
-        else if (listed.length > 0) policy.agentWeb = false;
-    }
-    if (typeof record['retentionDays'] === 'number') policy.retentionDays = record['retentionDays'];
-    if (typeof record['monthlyBudget'] === 'number') policy.monthlyBudget = record['monthlyBudget'];
-    if (typeof record['tokenOfflineHours'] === 'number') policy.tokenOfflineHours = record['tokenOfflineHours'];
-    return policy;
-}
 
 /**
  * Each org's policies (`org_policy`). Admins change them, except `requireSso`, which only owners change as they manage
@@ -84,7 +17,7 @@ function policyOf(stored: unknown, orgId: string): OrgPolicy {
  * (`agentModels`, `monthlyBudget`, `agentWeb`, `agentWebDomains`), the retention sweep (`retentionDays`) and write tokens
  * (`deviceTokens`, `tokenOfflineHours`)
  */
-export class OrgPolicies {
+export class OrgPolicies implements OrgPolicyStore {
     constructor(
         private readonly db: Database,
         /** The models the server offers, which an org may narrow */
@@ -133,7 +66,7 @@ export class OrgPolicies {
         const out: Record<string, unknown> = {};
         for (const [name, value] of Object.entries(change)) {
             if (value === undefined) continue;
-            if ((SWITCHES as readonly string[]).includes(name)) {
+            if ((POLICY_SWITCHES as readonly string[]).includes(name)) {
                 if (value !== null && typeof value !== 'boolean') throw new OrgError(400, `${name} is on or off.`);
             } else if (name === 'agentModels') {
                 if (value !== null && (!Array.isArray(value) || value.length === 0 || !value.every((model) => typeof model === 'string' && this.models().includes(model))))

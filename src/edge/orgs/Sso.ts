@@ -1,28 +1,18 @@
 import type { Database } from '../../index.js';
-import type { SecretBox } from '@punyts/statenet/edge';
+import { OrgError, type OrgSsoSettings, type SecretBox, SSO_PROVIDER, type OrgSsoStore } from '@punyts/statenet/edge';
 import type { OidcProvider } from '@punyts/statenet/edge';
-import { audit, OrgError } from './Orgs.js';
+import { audit } from './Orgs.js';
 import type { Orgs } from './Orgs.js';
 
-/** An org's provider as its settings show it: never its secret */
-export interface OrgSsoSettings {
-    readonly issuer: string;
-    readonly clientId: string;
-    readonly enabled: boolean;
-}
 
-/** The name of every org provider in URLs: one redirect URI, `<origin>/auth/sso/callback`, serves them all */
-export const SSO_PROVIDER = 'sso';
 
-/** The provider name of an org's identities, so they never meet another provider's subjects */
-export const ssoIdentityProvider = (orgId: string): string => `org:${orgId}`;
 
 /**
  * Each org's own OpenID Connect provider (`org_sso`): its issuer, client id and secret, sealed with the server's key.
  * Owners set it; admins see it without the secret. Without a server key there is nowhere safe for a secret, so it
  * cannot be set
  */
-export class OrgSso {
+export class OrgSso implements OrgSsoStore {
     constructor(
         private readonly db: Database,
         private readonly orgs: Orgs,

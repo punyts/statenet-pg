@@ -1,97 +1,11 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isUniqueViolation } from '../../index.js';
 import type { Database, Queryable } from '../../index.js';
-import { membersSubject, ownerSubject, Permissions } from '../permissions/Permissions.js';
+import { Permissions } from '../permissions/Permissions.js';
+import { atLeast, type AuditEntry, type Invitation, INVITE_DAYS, MAGNETIC, MAGNETIC_NAME, type Membership, membersSubject, type Org, ORG_ROLE_RANK, OrgError, type OrgGroup, type OrgMember, type OrgRole, ownerSubject, type PendingInvite, SCIM_GROUP, SCIM_MEMBER, type OrgStore } from '@punyts/statenet/edge';
 
-export const ORG_ROLES = ['owner', 'admin', 'builder', 'member'] as const;
-export type OrgRole = (typeof ORG_ROLES)[number];
-
-/** How far each role reaches: a role can do what the roles below it can */
-const RANK: Record<OrgRole, number> = { member: 0, builder: 1, admin: 2, owner: 3 };
 /** An invite id: a UUID */
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-export function isOrgRole(value: unknown): value is OrgRole {
-    return typeof value === 'string' && (ORG_ROLES as readonly string[]).includes(value);
-}
-
-/** True when `role` reaches at least `least` */
-export function atLeast(role: OrgRole | undefined, least: OrgRole): boolean {
-    return role !== undefined && RANK[role] >= RANK[least];
-}
-
-export interface Org {
-    readonly id: string;
-    readonly slug: string;
-    readonly name: string;
-    /** The org's workspace, where its apps live */
-    readonly workspaceId: string;
-    readonly createdAt: string;
-}
-
-/** An org seen by one of its members */
-export interface Membership extends Org {
-    readonly role: OrgRole;
-}
-
-/** The server itself, as the one who invites the admins to its own orgs */
-export const MAGNETIC = Symbol('magnetic');
-/** How an invite from the server names who sent it */
-export const MAGNETIC_NAME = 'Magnetic';
-
-/** What an invite link is for, to show before it is accepted */
-export interface Invitation {
-    readonly org: Org;
-    /** The address it was sent to, lower case */
-    readonly email: string;
-    readonly role: OrgRole;
-    /** The name of who sent it: a person, or Magnetic */
-    readonly invitedBy: string;
-}
-
-/** An invite waiting for the person it is for, as their Your apps shows it */
-export interface PendingInvite {
-    readonly id: string;
-    readonly org: Org;
-    readonly role: OrgRole;
-    /** The name of the person who invited them */
-    readonly invitedBy: string;
-    readonly expiresAt: string;
-}
-
-export interface OrgMember {
-    readonly userId: string;
-    readonly name: string;
-    readonly email?: string;
-    readonly role: OrgRole;
-    readonly joinedAt: string;
-    readonly groups: readonly string[];
-    /** The org's identity provider holds them by SCIM: they are removed there, not in Magnetic */
-    readonly scim?: true;
-}
-
-export interface OrgGroup {
-    readonly id: string;
-    readonly name: string;
-    readonly members: readonly string[];
-    /** Pushed by the org's identity provider: its name and members change there, not in Magnetic */
-    readonly scim?: true;
-}
-
-/** Why an org change was refused, said to the person */
-export class OrgError extends Error {
-    constructor(
-        readonly status: 400 | 403 | 404 | 409,
-        message: string
-    ) {
-        super(message);
-    }
-}
-
-/** Said when an admin tries to remove someone the org's identity provider holds */
-export const SCIM_MEMBER = "The org's identity provider manages this person: remove them there.";
-/** Said when an admin tries to change a group the org's identity provider pushed */
-export const SCIM_GROUP = "This group comes from the org's identity provider: change it there.";
 
 /** Whether the org's SCIM provisioning holds a member (SCIM is on, and their pushed user is active) */
 export async function scimHolds(tx: Queryable, orgId: string, userId: string): Promise<boolean> {
@@ -117,8 +31,6 @@ export async function dropMember(tx: Queryable, orgId: string, userId: string): 
     await permissions.revokeWhere("p.owner = $1::numeric AND p.subject = $2 AND p.kind = 'org-read'", [numbers.user, membersSubject(numbers.org, 'admin')], undefined, tx);
 }
 
-/** How long an invite can be accepted */
-export const INVITE_DAYS = 7;
 const SLUG = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const hashOf = (token: string): string => createHash('sha256').update(token).digest('base64url');
 
@@ -135,19 +47,6 @@ function orgOf(row: OrgRow): Org {
 }
 
 const ORG_SELECT = 'SELECT o.id, o.slug, o.name, w.id AS workspace_id, o.created_at FROM org o JOIN workspace w ON w.org_id = o.id';
-
-/** One row of the audit log */
-export interface AuditEntry {
-    readonly orgId?: string;
-    readonly workspaceId?: string;
-    readonly actorId?: string;
-    readonly action: string;
-    readonly targetKind?: string;
-    readonly targetId?: string;
-    readonly detail?: Record<string, unknown>;
-    /** The address the request came from */
-    readonly ip?: string;
-}
 
 /** Writes one audit event, in the transaction given */
 export async function audit(tx: Queryable, entry: AuditEntry): Promise<void> {
@@ -168,7 +67,7 @@ export async function audit(tx: Queryable, entry: AuditEntry): Promise<void> {
  * the role of the person making it and written to the audit log in the same transaction. An org always keeps at least
  * one owner
  */
-export class Orgs {
+export class Orgs implements OrgStore {
     constructor(
         private readonly db: Database,
         private readonly now: () => Date = () => new Date()
@@ -463,7 +362,7 @@ export class Orgs {
             const user = (await tx.query<{ email: string | null; email_verified: boolean }>('SELECT email, email_verified FROM app_user WHERE id = $1', [userId])).rows[0];
             if (user?.email?.toLowerCase() !== invite.email || !user.email_verified) throw new OrgError(403, 'This invite is for another email address. Sign in with the one it was sent to.');
             const current = await this.lockedRole(tx, invite.org_id, userId);
-            const role = current !== undefined && RANK[current] >= RANK[invite.role] ? current : invite.role;
+            const role = current !== undefined && ORG_ROLE_RANK[current] >= ORG_ROLE_RANK[invite.role] ? current : invite.role;
             await tx.query('INSERT INTO org_member (org_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role', [invite.org_id, userId, role]);
             for (const groupId of invite.groups) await tx.query('INSERT INTO org_group_member (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [groupId, userId]);
             await tx.query('UPDATE org_invite SET accepted_at = $2, accepted_by = $3 WHERE id = $1', [invite.id, this.now(), userId]);
@@ -522,8 +421,13 @@ export class Orgs {
     private mayChange(actor: OrgRole | undefined, current: OrgRole, next: OrgRole): void {
         if (actor === undefined) throw new OrgError(404, 'No such org.');
         if (actor === 'owner') return;
-        if (actor === 'admin' && RANK[current] < RANK.admin && RANK[next] < RANK.admin) return;
+        if (actor === 'admin' && ORG_ROLE_RANK[current] < ORG_ROLE_RANK.admin && ORG_ROLE_RANK[next] < ORG_ROLE_RANK.admin) return;
         throw new OrgError(403, 'Your role in the org does not allow this.');
+    }
+
+    /** Writes one event to the audit log */
+    async audit(entry: AuditEntry): Promise<void> {
+        await audit(this.db, entry);
     }
 
     private async keepAnOwner(tx: Queryable, orgId: string, leaving: string): Promise<void> {

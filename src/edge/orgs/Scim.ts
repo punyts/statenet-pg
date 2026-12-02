@@ -1,12 +1,12 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isUniqueViolation } from '../../index.js';
 import type { Database, Queryable } from '../../index.js';
-import type { FilterTerm } from '@punyts/statenet/edge';
+import { type FilterTerm, OrgError, type OrgRole, type OrgScimStatus, SCIM_NEEDS_DOMAIN, type ScimOutcome, type OrgScimStore, type ScimDirectoryStore } from '@punyts/statenet/edge';
 import { ScimError } from '@punyts/statenet/edge';
 import type { ScimGroupInput, ScimGroupRow, ScimUserInput, ScimUserRow } from '@punyts/statenet/edge';
 import type { OrgDomains } from './Domains.js';
-import { audit, dropMember, OrgError } from './Orgs.js';
-import type { OrgRole, Orgs } from './Orgs.js';
+import { audit, dropMember } from './Orgs.js';
+import type { Orgs } from './Orgs.js';
 import { Permissions } from '../permissions/Permissions.js';
 
 /*
@@ -22,32 +22,13 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 /** How stale `last_used_at` may get before a request writes it again */
 const LAST_USED_EVERY = "interval '1 minute'";
 
-/** Said when SCIM is turned on for an org with no verified domain */
-export const SCIM_NEEDS_DOMAIN = "Verify a domain first: SCIM takes only people at the org's verified domains.";
 
-/** An org's SCIM provisioning, as its settings page shows it */
-export interface OrgScimStatus {
-    readonly createdAt: string;
-    readonly lastUsedAt?: string;
-    /** Pushed people, linked or held */
-    readonly users: number;
-    /** Pushed people not yet signed in */
-    readonly held: number;
-    readonly groups: number;
-}
 
-/** What a change of the directory did to the org's people, for the server to close views */
-export interface ScimOutcome {
-    /** People removed from the org: all their views of its apps close */
-    readonly removed: readonly string[];
-    /** People who left a group: their views of apps they can no longer open close */
-    readonly regrouped: readonly string[];
-}
 
 const NOTHING: ScimOutcome = { removed: [], regrouped: [] };
 
 /** The owner's side of an org's SCIM: turning it on and off, and its token. Owners only, as for the org's sign-in */
-export class OrgScim {
+export class OrgScim implements OrgScimStore {
     constructor(
         private readonly db: Database,
         private readonly orgs: Orgs
@@ -171,7 +152,7 @@ const unique = (error: unknown, what: string): never => {
  * rows marked `scim`), and what that does to the org: linking a person to their account, making and ending their
  * membership, and keeping pushed groups' members. Each change is one transaction, audited with `via: 'scim'`
  */
-export class ScimDirectory {
+export class ScimDirectory implements ScimDirectoryStore {
     constructor(
         private readonly db: Database,
         private readonly domains: OrgDomains

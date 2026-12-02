@@ -1,12 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Database } from '../../index.js';
+import { AGENT_ACCESS_SECONDS, AGENT_ASK_MINUTES, AGENT_REFRESH_DAYS, type AgentAsk, type AgentTokenPair, isAgentAsk, type AgentTokenStore } from '@punyts/statenet/edge';
 
-/** How long the person has to allow an agent, and the agent to trade its code, after the ask */
-export const AGENT_ASK_MINUTES = 10;
-/** How long an agent's access token lasts */
-export const AGENT_ACCESS_SECONDS = 60 * 60;
-/** How long an agent's refresh token lasts, never past the session that allowed it */
-export const AGENT_REFRESH_DAYS = 30;
 const ASK_MS = AGENT_ASK_MINUTES * 60 * 1000;
 const ACCESS_MS = AGENT_ACCESS_SECONDS * 1000;
 const REFRESH_MS = AGENT_REFRESH_DAYS * 24 * 60 * 60 * 1000;
@@ -17,42 +12,10 @@ const newToken = (): string => randomBytes(32).toString('base64url');
 /** Every token here is 32 random bytes in base64url: 43 characters. A PKCE verifier is 43 to 128 of its characters */
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
-/** The longest `state` an agent may send, returned as it is */
-const MAX_STATE = 200;
 
-/** What an agent asks for: where to send the code, the PKCE challenge (S256) and its `state` */
-export interface AgentAsk {
-    readonly redirectUri: string;
-    readonly challenge: string;
-    readonly state: string;
-}
 
-/** The tokens an agent gets, as the token endpoint answers them */
-export interface AgentTokenPair {
-    readonly accessToken: string;
-    readonly refreshToken: string;
-    /** Seconds the access token lasts */
-    readonly expiresIn: number;
-}
 
-/**
- * Whether a redirect URI is one an agent on the person's own computer listens on (RFC 8252): `http` to 127.0.0.1 or
- * [::1] with a port, no user, query or fragment
- */
-export function isLoopbackRedirect(text: string): boolean {
-    let url: URL;
-    try {
-        url = new URL(text);
-    } catch {
-        return false;
-    }
-    return url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === '[::1]') && url.port !== '' && url.username === '' && url.password === '' && url.search === '' && url.hash === '' && text.length <= 200;
-}
 
-/** Checks an ask's parts: a loopback redirect, an S256 challenge and a short `state` */
-export function isAgentAsk(ask: { readonly redirectUri: string; readonly challenge: string; readonly state: string }): boolean {
-    return isLoopbackRedirect(ask.redirectUri) && TOKEN.test(ask.challenge) && ask.state.length <= MAX_STATE;
-}
 
 /**
  * Agents signed in as a person (`agent_code`, `agent_token`; docs/design/statenet-network.md, S10b). The person, signed
@@ -60,13 +23,13 @@ export function isAgentAsk(ask: { readonly redirectUri: string; readonly challen
  * (an hour) and a refresh token (used once, 30 days). Everything hangs on the browser session that allowed it, so
  * ending that session ends the agent's access. Only hashes are kept
  */
-export class AgentTokens {
+export class AgentTokens implements AgentTokenStore {
     constructor(
         private readonly db: Database,
         private readonly now: () => Date = () => new Date()
     ) {}
 
-    /** Records an ask the person is shown, from their session (its key, `Sessions.keyOf`); returns its id for the page */
+    /** Records an ask the person is shown, from their session (its key, `sessionKeyOf`); returns its id for the page */
     async ask(userId: string, sessionKey: string, ask: AgentAsk): Promise<string> {
         if (!isAgentAsk(ask)) throw new Error('Not an ask an agent may make');
         const id = newToken();

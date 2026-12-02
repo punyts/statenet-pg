@@ -3,7 +3,8 @@ import type { TestDatabase } from '../../testing/index.js';
 import { Accounts } from '../accounts/Accounts.js';
 import { Orgs } from '../orgs/Orgs.js';
 import { edgeTestDatabase } from '../testing.js';
-import { groupSubject, membersSubject, ownerSubject, PermissionError, Permissions } from './Permissions.js';
+import { Permissions } from './Permissions.js';
+import { groupSubject, membersSubject, ownerSubject, PermissionError } from '@punyts/statenet/edge';
 
 let test: TestDatabase;
 let clock: number;

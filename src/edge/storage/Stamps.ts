@@ -1,10 +1,11 @@
 import type { Database } from '../../index.js';
+import type { StampStore } from '@punyts/statenet/edge';
 
 /**
  * What Magnetic last made of each of its own apps in a workspace (`workspace_stamp`): Your apps, the editor and the
  * pages are made again when their definition changes. A stamp is a small JSON object, such as `{ stamp, revision }`
  */
-export class Stamps {
+export class Stamps implements StampStore {
     constructor(private readonly db: Database) {}
 
     async get<T extends object>(workspaceId: string, name: string): Promise<T | undefined> {

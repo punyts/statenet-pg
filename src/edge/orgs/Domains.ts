@@ -2,40 +2,20 @@ import { randomBytes } from 'node:crypto';
 import { resolveTxt } from 'node:dns/promises';
 import { isUniqueViolation } from '../../index.js';
 import type { Database } from '../../index.js';
-import { audit, OrgError } from './Orgs.js';
+import { audit } from './Orgs.js';
 import type { Orgs } from './Orgs.js';
+import { domainOf, isDomainName, type OrgDomain, OrgError, RECORD_LABEL, type TxtResolver, type OrgDomainStore } from '@punyts/statenet/edge';
 
-/** Looks up the TXT records of a name, as `dns.promises.resolveTxt` does; replaced in tests */
-export type TxtResolver = (name: string) => Promise<string[][]>;
 
-/** One email domain of an org, and how its owner proves it */
-export interface OrgDomain {
-    readonly domain: string;
-    /** The DNS name the TXT record goes at */
-    readonly recordName: string;
-    /** What the TXT record must say */
-    readonly recordValue: string;
-    readonly verifiedAt?: string;
-}
 
-const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
-/** The label under the domain where the TXT record goes, so it sits apart from the domain's own records */
-export const RECORD_LABEL = '_magnetic-challenge';
 
-/** The domain of an email address, lower case; `undefined` when it has none */
-export function domainOf(email: string | undefined): string | undefined {
-    const at = email?.lastIndexOf('@') ?? -1;
-    if (email === undefined || at < 0) return undefined;
-    const domain = email.slice(at + 1).trim().toLowerCase();
-    return DOMAIN.test(domain) ? domain : undefined;
-}
 
 /**
  * The email domains orgs claim (`org_domain`). An owner adds a domain and gets a TXT record to publish; verifying looks
  * the record up in DNS. A domain belongs to one org, and only a verified one routes sign-in to the org's provider or
  * lets people join by it. Every change is written to the audit log
  */
-export class OrgDomains {
+export class OrgDomains implements OrgDomainStore {
     constructor(
         private readonly db: Database,
         private readonly orgs: Orgs,
@@ -52,7 +32,7 @@ export class OrgDomains {
     /** Claims a domain for the org, unverified; owners */
     async add(actorId: string, orgId: string, typed: string): Promise<OrgDomain> {
         const domain = typed.trim().toLowerCase().replace(/^@/, '');
-        if (!DOMAIN.test(domain) || domain.length > 253) throw new OrgError(400, 'That is not a domain, such as example.com.');
+        if (!isDomainName(domain) || domain.length > 253) throw new OrgError(400, 'That is not a domain, such as example.com.');
         await this.orgs.require(orgId, actorId, 'owner');
         const token = randomBytes(18).toString('base64url');
         try {

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TestDatabase } from '../../testing/index.js';
 import { edgeTestDatabase } from '../testing.js';
-import { languageOf, PreferenceStore } from './Preferences.js';
+import { PgPreferences } from './Preferences.js';
+import { languageOf } from '@punyts/statenet/edge';
 
 describe('languageOf', () => {
     it('should take the first language Magnetic speaks, by weight and then order, and English otherwise', () => {
@@ -22,7 +23,7 @@ describe('languageOf', () => {
 const U1 = '00000000-0000-4000-8000-0000000000c1';
 const U2 = '00000000-0000-4000-8000-0000000000c2';
 
-describe('PreferenceStore', () => {
+describe('PgPreferences', () => {
     let test: TestDatabase;
 
     beforeEach(async () => {
@@ -35,7 +36,7 @@ describe('PreferenceStore', () => {
 
     it("should follow the system and the browser's language until the person chooses, then keep each choice", async () => {
         // Arrange
-        const store = new PreferenceStore(test.db);
+        const store = new PgPreferences(test.db);
 
         // Act
         const before = await store.read(U1, 'fr-FR');

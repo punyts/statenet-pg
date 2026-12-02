@@ -2,13 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { generateGrantKey, readGrant } from '@punyts/state-sync/authority';
 import type { GrantKey } from '@punyts/state-sync/authority';
 import type { Database } from '../../index.js';
-import type { SecretBox } from '@punyts/statenet/edge';
+import { type SecretBox, type SigningKey, type OwnerKeyStore } from '@punyts/statenet/edge';
 
-/** A key that signs: its id and its private part (PKCS#8 DER, base64url) */
-export interface SigningKey {
-    readonly kid: string;
-    readonly privateKey: string;
-}
 
 /**
  * One Ed25519 signing key per owner (docs/design/statenet-relays.md, "Keys"), every one held by Magnetic: the owner as
@@ -16,7 +11,7 @@ export interface SigningKey {
  * (`MAGNETIC_SECRET_KEY`) and opened only to sign. A key is made the first time its owner signs; `rotate` makes a new
  * one, after which the old one verifies only the grants it signed before
  */
-export class OwnerKeys {
+export class OwnerKeys implements OwnerKeyStore {
     private readonly known = new Map<string, GrantKey>();
 
     constructor(

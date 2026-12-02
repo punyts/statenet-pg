@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '../../index.js';
-import type { FeedbackKind } from '../feedback/Feedback.js';
+import { type FeedbackFilter, type FeedbackKind, type FeedbackRow, type Overview, type PersonRow, type AdminListStore, type AdminStore } from '@punyts/statenet/edge';
 
 /** Who may open the admin pages: people whose verified email is in the list (`MAGNETIC_ADMIN_EMAILS`) */
-export class AdminList {
+export class AdminList implements AdminListStore {
     private readonly emails: ReadonlySet<string>;
 
     constructor(
@@ -25,58 +25,9 @@ export class AdminList {
     }
 }
 
-/** The numbers on the admin overview */
-export interface Overview {
-    readonly people: number;
-    readonly peopleThisWeek: number;
-    readonly agentThisMonth: number;
-    readonly agentToday: number;
-    readonly paid: number;
-    readonly given: number;
-    readonly openFeedback: number;
-}
-
-/** One person on the admin People page, in the order they first signed in */
-export interface PersonRow {
-    /** 1 for the first person to sign in */
-    readonly place: number;
-    readonly id: string;
-    readonly name: string;
-    readonly email: string | null;
-    readonly emailVerified: boolean;
-    readonly createdAt: Date;
-    readonly spent: number;
-    readonly paid: number;
-    readonly given: number;
-    readonly lastAgentUse: Date | null;
-    /** Their place in the beta org (1 for the first to join), or null when they hold none */
-    readonly betaPlace: number | null;
-}
-
-/** One message on the admin Feedback page */
-export interface FeedbackRow {
-    readonly id: string;
-    readonly kind: FeedbackKind;
-    readonly text: string;
-    readonly status: 'open' | 'done';
-    readonly userId: string;
-    readonly userName: string;
-    readonly email: string | null;
-    readonly appId: string | null;
-    readonly appName: string | null;
-    readonly context: Readonly<Record<string, string>>;
-    readonly userAgent: string | null;
-    readonly at: Date;
-    readonly handledAt: Date | null;
-}
-
-export interface FeedbackFilter {
-    readonly status?: 'open' | 'done';
-    readonly kind?: FeedbackKind;
-}
 
 /** What the admin pages read and change, across every person: reached only through the database owner's view */
-export class Admin {
+export class Admin implements AdminStore {
     constructor(
         private readonly db: Database,
         private readonly now: () => Date = () => new Date()

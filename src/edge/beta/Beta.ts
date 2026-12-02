@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Database, Queryable } from '../../index.js';
 import { audit } from '../orgs/Orgs.js';
-import type { OrgRole } from '../orgs/Orgs.js';
+import { type BetaJoin, type BetaStatus, type OrgRole, type BetaStore } from '@punyts/statenet/edge';
 
 /**
  * The beta (docs/design/magnetic-beta.md): one org, joined through one link, whose first members get the free agent
@@ -29,22 +29,8 @@ export async function betaTaken(db: Queryable, slug: string): Promise<number> {
     return (await db.query<{ taken: number }>(`SELECT count(*)::int AS taken FROM org_member m JOIN org o ON o.id = m.org_id WHERE o.slug = $1 AND m.role IN ${PLACE_ROLES}`, [slug])).rows[0]?.taken ?? 0;
 }
 
-export interface BetaStatus {
-    readonly slug: string;
-    /** The beta org; undefined until the server makes it */
-    readonly org?: { readonly id: string; readonly name: string };
-    readonly taken: number;
-    /** How many places there are; undefined for no limit */
-    readonly places?: number;
-}
 
-/** What opening the beta link did: joined now, was already in the org, found it full, or found no beta org */
-/** What opening the link did: `invited` takes no place, since an invite to the org waits for the person's verified email */
-export type BetaJoin = 'joined' | 'member' | 'invited' | 'full' | 'closed';
-
-export const BETA_ORG_NAME = 'Magnetic beta';
-
-export class Beta {
+export class Beta implements BetaStore {
     constructor(
         private readonly db: Database,
         /** The beta org's slug */

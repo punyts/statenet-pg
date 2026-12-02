@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { SAML, ValidateInResponseTo } from '@node-saml/node-saml';
 import type { CacheProvider, Profile as SamlProfile } from '@node-saml/node-saml';
 import type { Database } from '../../index.js';
-import type { IdpMetadata, Profile } from '@punyts/statenet/edge';
+import { type IdpMetadata, type Profile, type SamlProvider, type SamlSignedIn, type SamlSignInStore } from '@punyts/statenet/edge';
 import { safeNext, SignInError } from '@punyts/statenet/edge';
 
 /** How long a person has at their org's provider */
@@ -12,20 +12,6 @@ const CLOCK_SKEW_MS = 60_000;
 
 const TRANSIENT = 'urn:oasis:names:tc:SAML:2.0:nameid-format:transient';
 const EMAIL_FORMAT = 'urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress';
-
-/** An org's SAML provider, as its settings keep it */
-export interface SamlProvider extends IdpMetadata {
-    /** The attribute that holds the email; absent: the usual ones, or the NameID when it is an email */
-    readonly emailAttribute?: string;
-}
-
-/** A SAML sign-in that came back checked: who, and where they were going */
-export interface SamlSignedIn {
-    /** The NameID, which the org's identities are keyed by */
-    readonly subject: string;
-    readonly profile: Profile;
-    readonly next: string;
-}
 
 const hashOf = (key: string): string => createHash('sha256').update(key).digest('base64url');
 
@@ -73,7 +59,7 @@ export function samlProfileOf(profile: SamlProfile, emailAttribute: string | und
  * started the sign-in (its cookie) must match the request's. A request lives in the database, so any server takes its
  * answer
  */
-export class SamlSignIn {
+export class SamlSignIn implements SamlSignInStore {
     constructor(
         private readonly db: Database,
         private readonly publicOrigin: () => string

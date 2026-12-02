@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Database, Queryable } from '../../index.js';
-import { EMAIL_PROVIDER } from '@punyts/statenet/edge';
+import { EMAIL_PROVIDER, type AccountStore } from '@punyts/statenet/edge';
 import type { Identity, Profile, User } from '@punyts/statenet/edge';
 
 interface UserRow {
@@ -25,7 +25,7 @@ export function userOf(row: UserRow): User {
  * The users and their sign-in identities (`app_user`, `identity`). An identity is not the user: a user id is a UUID
  * that owns everything, and each identity maps to one, so a second provider can be linked to the same person later
  */
-export class Accounts {
+export class Accounts implements AccountStore {
     constructor(private readonly db: Database) {}
 
     /** The user with this id, if there is one */

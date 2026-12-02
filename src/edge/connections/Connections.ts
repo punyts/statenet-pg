@@ -1,69 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from '../../index.js';
-import type { SecretBox } from '@punyts/statenet/edge';
+import { type Connection, type ConnectionAuth, type ConnectionSecrets, type Endpoint, isConnectionName, METHODS, type SecretBox, templateNames, type ConnectionStore, type PendingOAuth } from '@punyts/statenet/edge';
 import { CallRefused, checkUrl } from '@punyts/statenet/edge';
 import type { GuardOptions } from '@punyts/statenet/edge';
 
-/** How a connection signs in to its API; the secret parts are kept apart, sealed */
-export type ConnectionAuth =
-    | { readonly kind: 'none' }
-    /** A static key, in a header (such as Authorization with a "Bearer " prefix, or X-API-Key) or in the query */
-    | { readonly kind: 'key'; readonly in: 'header' | 'query'; readonly name: string; readonly prefix?: string }
-    /** OAuth 2 client credentials: the server gets a token with the client id and secret */
-    | { readonly kind: 'oauth-client'; readonly tokenUrl: string; readonly clientId: string; readonly scope?: string }
-    /** OAuth 2 authorization code with refresh: someone signs in at the provider once, with Connect */
-    | { readonly kind: 'oauth-code'; readonly authorizeUrl: string; readonly tokenUrl: string; readonly clientId: string; readonly scope?: string };
-
-export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
-export type Method = (typeof METHODS)[number];
-
-/** One call a connection offers apps, by name: `{param}` in the path, query values and body strings is filled from the request's params */
-export interface Endpoint {
-    readonly name: string;
-    readonly method: Method;
-    /** From the base URL's path on, such as /forecast/{city} */
-    readonly path: string;
-    readonly query?: Readonly<Record<string, string>>;
-    /** A JSON body for POST, PUT and PATCH */
-    readonly body?: unknown;
-    /** Where the records are in the answer, as a dotted path (`data.items`); the answer is the value without one */
-    readonly records?: string;
-}
-
-/** A connection as the page and the agent see it: no secret, only whether each is set */
-export interface Connection {
-    readonly id: string;
-    readonly workspaceId: string;
-    readonly name: string;
-    readonly baseUrl: string;
-    readonly auth: ConnectionAuth;
-    readonly endpoints: readonly Endpoint[];
-    readonly keySet: boolean;
-    readonly clientSecretSet: boolean;
-    /** An oauth-code connection someone has signed in for */
-    readonly connected: boolean;
-    readonly updatedAt: string;
-}
-
-/** The secrets of a connection, opened only on the server */
-export interface ConnectionSecrets {
-    key?: string;
-    clientSecret?: string;
-    accessToken?: string;
-    refreshToken?: string;
-    /** ISO time the access token stops working */
-    expiresAt?: string;
-}
-
-const NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
 const MAX_ENDPOINTS = 40;
-
-/** A connection or endpoint name: lower-case letters, digits and dashes, starting with a letter */
-export function isConnectionName(name: string): boolean {
-    return NAME.test(name);
-}
 
 interface Row {
     id: string;
@@ -76,11 +19,14 @@ interface Row {
     updated_at: Date;
 }
 
+/** The key a Connect sign-in in flight is kept by: its state's hash */
+const stateHashOf = (state: string): string => createHash('sha256').update(state).digest('base64url');
+
 /**
  * The connections of each workspace. Their secrets are sealed with the server's key (`SecretBox`); without one, a
  * connection can still be made with no sign-in, but no key or client secret can be kept
  */
-export class Connections {
+export class Connections implements ConnectionStore {
     constructor(
         private readonly db: Database,
         private readonly box: SecretBox | undefined,
@@ -139,7 +85,7 @@ export class Connections {
 
     /** Makes a connection: a name, an https base URL and how it signs in */
     async create(workspaceId: string, userId: string, input: { readonly name: string; readonly baseUrl: string; readonly auth: ConnectionAuth }): Promise<Connection> {
-        if (!NAME.test(input.name)) throw new CallRefused('A connection name is lower-case letters, digits and dashes, starting with a letter.');
+        if (!isConnectionName(input.name)) throw new CallRefused('A connection name is lower-case letters, digits and dashes, starting with a letter.');
         const baseUrl = this.baseUrlOf(input.baseUrl);
         const auth = this.authOf(input.auth);
         const id = randomUUID();
@@ -185,6 +131,20 @@ export class Connections {
         if (tokens.expiresAt !== undefined) secrets.expiresAt = tokens.expiresAt;
         else delete secrets.expiresAt;
         await this.db.query('UPDATE connection SET secrets = $2, updated_at = now() WHERE id = $1', [id, this.seal(secrets)]);
+    }
+
+    /** Keeps a Connect sign-in in flight by its `state`, which only its hash is kept by; sweeps the expired first */
+    async pendOAuth(state: string, pending: PendingOAuth): Promise<void> {
+        await this.db.query('DELETE FROM connection_oauth WHERE expires_at < now()');
+        await this.db.query('INSERT INTO connection_oauth (state_hash, connection_id, user_id, verifier, expires_at) VALUES ($1, $2, $3, $4, $5)', [stateHashOf(state), pending.connectionId, pending.userId, pending.verifier, pending.expiresAt]);
+    }
+
+    /** Takes the Connect sign-in of a `state`, once */
+    async takeOAuth(state: string): Promise<PendingOAuth | undefined> {
+        const row = (
+            await this.db.query<{ connection_id: string; user_id: string; verifier: string; expires_at: Date }>('DELETE FROM connection_oauth WHERE state_hash = $1 RETURNING connection_id, user_id, verifier, expires_at', [stateHashOf(state)])
+        ).rows[0];
+        return row === undefined ? undefined : { connectionId: row.connection_id, userId: row.user_id, verifier: row.verifier, expiresAt: row.expires_at };
     }
 
     /** Adds an endpoint, or replaces the one of the same name */
@@ -235,7 +195,7 @@ export class Connections {
     }
 
     private endpointOf(endpoint: Endpoint): Endpoint {
-        if (!NAME.test(endpoint.name)) throw new CallRefused('An endpoint name is lower-case letters, digits and dashes, starting with a letter.');
+        if (!isConnectionName(endpoint.name)) throw new CallRefused('An endpoint name is lower-case letters, digits and dashes, starting with a letter.');
         if (!(METHODS as readonly string[]).includes(endpoint.method)) throw new CallRefused('A method is GET, POST, PUT, PATCH or DELETE.');
         const path = endpoint.path.trim() === '' ? '/' : endpoint.path.trim();
         if (!path.startsWith('/') || path.includes('//') || /(^|\/)\.\.?(\/|$)/.test(path) || /[?#\s]/.test(path)) throw new CallRefused('A path starts with / and has no query, fragment, spaces or dot segments; put the query in its own fields.');
@@ -251,8 +211,4 @@ export class Connections {
         };
     }
 }
-
-/** The `{param}` names in a template */
-export function templateNames(template: string): string[] {
-    return [...template.matchAll(/\{([^{}]*)\}/g)].map((match) => match[1] as string);
-}
+

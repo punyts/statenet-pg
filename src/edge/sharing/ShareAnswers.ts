@@ -1,8 +1,7 @@
 import type { Database } from '../../index.js';
-import { appPattern, Permissions } from '../permissions/Permissions.js';
+import { Permissions } from '../permissions/Permissions.js';
+import { appPattern, type ShareAnswer, type ShareAnswerStore } from '@punyts/statenet/edge';
 
-/** What a person said to an app shared with them; an app with no answer waits */
-export type ShareAnswer = 'accepted' | 'rejected';
 
 /**
  * Each person's answers to the apps shared with them (`share_answer`, docs/design/magnetic-home.md). Accepting puts the
@@ -10,7 +9,7 @@ export type ShareAnswer = 'accepted' | 'rejected';
  * no longer among who opened them), so the app opens for them
  * again only through a link opened anew (`Grants.join` then forgets the rejection and the app waits again)
  */
-export class ShareAnswers {
+export class ShareAnswers implements ShareAnswerStore {
     constructor(
         private readonly db: Database,
         private readonly now: () => Date = () => new Date()
