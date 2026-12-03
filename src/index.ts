@@ -5,7 +5,7 @@ export type { Migration, MigrationSet } from './db/migrate.js';
 export { STATENET_EDGE_MIGRATIONS, STATENET_PG_MIGRATIONS } from './migrations.js';
 export { PgStateStore, splitUserState } from './state/PgStateStore.js';
 export type { JsonObject, StatePlace, StateRead, StateWriteOptions } from './state/PgStateStore.js';
-export { PgDirectory, PgEpochStorage, PgOwnershipStore, STATENET_AUTHORITY } from './state/PgDirectory.js';
+export { HISTORY_WINDOW, PgDirectory, PgEpochStorage, PgOwnershipStore, STATENET_AUTHORITY } from './state/PgDirectory.js';
 export type { NamespaceSave } from './state/PgDirectory.js';
 export { aggregateStorage, PgAuthorityKeys, PgNamespaceWorkspaces, PgOwnerStore } from './state/nodeStores.js';
 export { PgStreamStore, STREAM_CHUNK_BYTES } from './state/PgStreamStore.js';

@@ -92,6 +92,8 @@ export class Orgs implements OrgStore {
                 // its owners and admins hold its whole tree
                 const number = (await tx.query<{ number: string }>('SELECT owner_number::text AS number FROM org WHERE id = $1', [id])).rows[0]?.number as string;
                 await new Permissions(this.db, this.now).make({ owner: number, pattern: '$', subject: membersSubject(number, 'admin'), rights: ['read', 'write', 'share'], kind: 'admins', ...(userId !== undefined && { madeBy: userId }) }, tx);
+                // its members read its team defaults of its apps (docs/design/instance-layers-and-history.md)
+                await new Permissions(this.db, this.now).make({ owner: number, pattern: '$.defaults', subject: membersSubject(number), rights: ['read'], kind: 'defaults', ...(userId !== undefined && { madeBy: userId }) }, tx);
                 await audit(tx, { orgId: id, workspaceId, ...(userId !== undefined && { actorId: userId }), action: 'org.created', targetKind: 'org', targetId: id, detail: { name, slug } });
             });
         } catch (error) {

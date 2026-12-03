@@ -5,7 +5,7 @@ import type { StoredNamespace, StoredRequest } from '@punyts/state-sync/authorit
 import { STATENET_PG_MIGRATIONS } from '../migrations.js';
 import { createTestDatabase } from '../testing/testDatabase.js';
 import type { TestDatabase } from '../testing/testDatabase.js';
-import { PgDirectory, PgEpochStorage, PgOwnershipStore } from './PgDirectory.js';
+import { HISTORY_WINDOW, PgDirectory, PgEpochStorage, PgOwnershipStore } from './PgDirectory.js';
 
 const WORKSPACE = 'b0000000-0000-4000-8000-0000000000aa';
 let test: TestDatabase;
@@ -164,6 +164,23 @@ describe('PgEpochStorage', () => {
         expect(decided?.requests?.map((kept) => kept.status)).toEqual(['withdrawn', 'pending']);
         expect(left.map((row) => row.id)).toEqual(['r-b']);
         expect(await listed()).toEqual([]);
+    });
+
+    it('should keep the undo history on the head, trimmed to the window', async () => {
+        // Arrange
+        const storage = new PgEpochStorage(test.db, () => WORKSPACE);
+        const address = `${WORKSPACE}/instance/h1`;
+        const entry = (n: number) => ({ change: { id: `h${n}`, path: '$.app.title', op: 'set' as const, value: n, base: 0, revision: n }, existed: true, before: n - 1 });
+        const history = Array.from({ length: HISTORY_WINDOW + 5 }, (_, index) => entry(index + 1));
+
+        // Act
+        await storage.save(address, { state: { app: { title: HISTORY_WINDOW + 5 } }, revision: HISTORY_WINDOW + 5, log: [], applied: [], history }, 1);
+        const loaded = await storage.load(address);
+
+        // Assert
+        expect(loaded?.history).toHaveLength(HISTORY_WINDOW);
+        expect(loaded?.history?.[0]?.change.id).toBe('h6');
+        expect(loaded?.history?.at(-1)).toEqual(entry(HISTORY_WINDOW + 5));
     });
 
     it('should save several namespaces in one transaction, write none of them when one is fenced, and skip one sent again', async () => {

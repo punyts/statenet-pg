@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **An instance's history is stored with its namespace** (statenet's docs/design/instance-layers-and-history.md).
+  `namespace_head.history` (`json`) holds the newest changes for undo, trimmed to `HISTORY_WINDOW` (100) on every save.
+  Breaking: the baseline changed; reset the database. Test: `src/state/directory.test.ts`.
+- **An org is made with the `defaults` permission entry**: `read` on `$.defaults` for its members, a new
+  `permission_kind`. Breaking: the edge baseline changed.
 - **The preferences table is gone.** A person's look and language are their settings namespace
   (statenet's docs/design/person-settings.md). Breaking: `PgPreferences` and the `user_preference` table of the edge's
   baseline are removed; reset the database.

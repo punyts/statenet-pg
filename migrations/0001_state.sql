@@ -55,7 +55,8 @@ CREATE INDEX state_change_actor ON state_change (actor, at) WHERE actor IS NOT N
 
 -- A namespace's head. `applied` holds the change ids its authority applied, so a resend is applied once; `serial`
 -- counts every save, those that take no revision too, so a request is not taken for a save sent again; `requests`
--- holds the requests that wait for the owner (docs/design/statenet-requests.md)
+-- holds the requests that wait for the owner (docs/design/statenet-requests.md); `history` the changes an instance can
+-- undo, at most the window (docs/design/instance-layers-and-history.md)
 CREATE TABLE namespace_head (
     address text PRIMARY KEY,
     workspace_id uuid NOT NULL,
@@ -65,7 +66,8 @@ CREATE TABLE namespace_head (
     updated_at timestamptz NOT NULL DEFAULT now(),
     applied json NOT NULL DEFAULT '[]',
     serial bigint,
-    requests json NOT NULL DEFAULT '[]'
+    requests json NOT NULL DEFAULT '[]',
+    history json NOT NULL DEFAULT '[]'
 );
 CREATE INDEX namespace_head_workspace ON namespace_head (workspace_id);
 

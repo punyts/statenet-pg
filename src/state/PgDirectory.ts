@@ -147,11 +147,15 @@ const actorOfRow = (changes: readonly RevisedChange[], row: string): string | un
 /**
  * A namespace an owner node holds, in `state_node`, `state_change` and `namespace_head`, refusing saves from an older
  * epoch (docs/design/statenet-relays.md, "Epochs fence old owners"): its state row by row, the authority's log in
- * `state_change`, and its revision, serial, epoch, applied change ids and requests on its head. A save that landed
+ * `state_change`, and its revision, serial, epoch, applied change ids, requests and undo history on its head (the
+ * history trimmed to `HISTORY_WINDOW`: compacting is trimming, docs/design/instance-layers-and-history.md). A save that landed
  * already under the head's epoch (`isResave`: by revision, then serial) writes nothing. The pending requests are listed
  * without values in `pending_request` (docs/design/statenet-requests.md), under the owner the address starts with.
  * `workspaceOf` names the workspace a namespace's rows belong to, for row-level security
  */
+/** The most changes kept to undo for a namespace: an instance's window. A longer history saved here is trimmed to it */
+export const HISTORY_WINDOW = 100;
+
 export class PgEpochStorage implements EpochStorage {
     private readonly store = new PgStateStore();
 
@@ -210,8 +214,8 @@ export class PgEpochStorage implements EpochStorage {
         return this.db.transaction(
             async (tx) => {
                 const head = (
-                    await tx.query<{ revision: string | number; serial: string | number | null; applied: StoredNamespace['applied']; requests: NonNullable<StoredNamespace['requests']> }>(
-                        'SELECT revision, serial, applied, requests FROM namespace_head WHERE address = $1',
+                    await tx.query<{ revision: string | number; serial: string | number | null; applied: StoredNamespace['applied']; requests: NonNullable<StoredNamespace['requests']>; history: NonNullable<StoredNamespace['history']> }>(
+                        'SELECT revision, serial, applied, requests, history FROM namespace_head WHERE address = $1',
                         [address]
                     )
                 ).rows[0];
@@ -231,7 +235,8 @@ export class PgEpochStorage implements EpochStorage {
                     log,
                     applied: head.applied,
                     ...(head.serial === null ? {} : { serial: Number(head.serial) }),
-                    ...(head.requests.length === 0 ? {} : { requests: head.requests })
+                    ...(head.requests.length === 0 ? {} : { requests: head.requests }),
+                    ...(head.history.length === 0 ? {} : { history: head.history })
                 };
             },
             { workspaceIds: [workspaceId] }
@@ -291,13 +296,15 @@ export class PgEpochStorage implements EpochStorage {
             ]);
         }
         const requests = stored.requests ?? [];
-        await tx.query('UPDATE namespace_head SET revision = $2, durable_revision = $2, epoch = $3, applied = $4, serial = $5, requests = $6, updated_at = now() WHERE address = $1', [
+        const history = (stored.history ?? []).slice(-HISTORY_WINDOW);
+        await tx.query('UPDATE namespace_head SET revision = $2, durable_revision = $2, epoch = $3, applied = $4, serial = $5, requests = $6, history = $7, updated_at = now() WHERE address = $1', [
             address,
             stored.revision,
             epoch,
             JSON.stringify(stored.applied),
             stored.serial ?? null,
-            JSON.stringify(requests)
+            JSON.stringify(requests),
+            JSON.stringify(history)
         ]);
         // the index of pending requests, without values: what waits, for whom, from whom and until when
         const pending = requests.filter((request) => request.status === 'pending');
