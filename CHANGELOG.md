@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **`PgOwnershipStore.renew` renews every lease of a node in one statement**: `UPDATE … FROM unnest(addresses,
+  epochs) … RETURNING address`, giving the addresses the node still owns. Magnetic's start never finished installing
+  the library seed while each of its 2,523 namespaces renewed with its own UPDATE every few seconds. Breaking: the
+  per-address `renew` is gone. Test: `directory.test.ts`.
 - **The theme org is a system owner.** The baseline holds `Themes` at owner 5 (`…0005`) beside the library
   (docs/design/shared-themes.md). Covered by stateui-pg's `startEdge.test.ts`.
 - **Advisory locks and notification channels are scoped to the schema.** Both belong to the whole database, so two

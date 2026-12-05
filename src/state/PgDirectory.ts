@@ -1,6 +1,6 @@
 import { FencedError, isResave } from '@punyts/state-sync/authority';
 import type { RevisedChange } from '@punyts/state-sync';
-import type { BatchSave, EpochStorage, GrantKey, OwnershipRecord, OwnershipStore, StoredNamespace } from '@punyts/state-sync/authority';
+import type { BatchSave, EpochStorage, GrantKey, Lease, OwnershipRecord, OwnershipStore, StoredNamespace } from '@punyts/state-sync/authority';
 import type { DirectoryView } from '@punyts/statenet';
 import type { DirectoryNode, NodeDirectory } from '@punyts/statenet/node';
 import type { Database, Queryable } from '../db/Database.js';
@@ -34,9 +34,17 @@ export class PgOwnershipStore implements OwnershipStore {
         return row === undefined ? undefined : { address: row.address, node: row.node, epoch: Number(row.epoch), leaseUntil: row.lease_until.getTime() };
     }
 
-    async renew(address: string, node: string, epoch: number, leaseMs: number): Promise<boolean> {
-        const renewed = await this.db.query('UPDATE namespace_owner SET lease_until = now() + make_interval(secs => $4::double precision / 1000) WHERE address = $1 AND node = $2 AND epoch = $3', [address, node, epoch, leaseMs]);
-        return (renewed.rowCount ?? 0) === 1;
+    /** One statement for every lease the node holds */
+    async renew(node: string, leases: readonly Lease[], leaseMs: number): Promise<string[]> {
+        if (leases.length === 0) return [];
+        const renewed = await this.db.query<{ address: string }>(
+            `UPDATE namespace_owner o SET lease_until = now() + make_interval(secs => $4::double precision / 1000)
+             FROM unnest($2::text[], $3::bigint[]) AS l(address, epoch)
+             WHERE o.address = l.address AND o.epoch = l.epoch AND o.node = $1
+             RETURNING o.address`,
+            [node, leases.map((l) => l.address), leases.map((l) => l.epoch), leaseMs]
+        );
+        return renewed.rows.map((row) => row.address);
     }
 }
 

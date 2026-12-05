@@ -30,7 +30,8 @@ describe('PgOwnershipStore', () => {
         // Act
         const first = await store.take(address, 'a', 60_000);
         const refused = await store.take(address, 'b', 60_000);
-        const staleRenew = await store.renew(address, 'a', 7, 60_000);
+        const staleRenew = await store.renew('a', [{ address, epoch: 7 }], 60_000);
+        const renewed = await store.renew('a', [{ address, epoch: 1 }, { address: 'u1/a1/none', epoch: 1 }], 60_000);
         const handedOff = await store.take(address, 'b', 30, first?.epoch);
         await pause(80);
         const takenOver = await store.take(address, 'c', 60_000);
@@ -38,7 +39,8 @@ describe('PgOwnershipStore', () => {
         // Assert
         expect(first).toMatchObject({ node: 'a', epoch: 1 });
         expect(refused).toBeUndefined();
-        expect(staleRenew).toBe(false);
+        expect(staleRenew).toEqual([]);
+        expect(renewed).toEqual([address]);
         expect(handedOff).toMatchObject({ node: 'b', epoch: 2 });
         expect(takenOver).toMatchObject({ node: 'c', epoch: 3 });
     });
