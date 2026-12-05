@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **The theme org is a system owner.** The baseline holds `Themes` at owner 5 (`…0005`) beside the library
+  (docs/design/shared-themes.md). Covered by stateui-pg's `startEdge.test.ts`.
 - **Advisory locks and notification channels are scoped to the schema.** Both belong to the whole database, so two
   schemas on one database (parallel test files in CI) waited on each other's `seed-owners`, `server-orgs` and
   authority locks and heard each other's claim notices. `schemaLock` mixes `current_schema()` into every lock key (the
