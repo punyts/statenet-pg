@@ -1,5 +1,6 @@
 import { report } from '@punyts/core';
 import type { Database } from '../../index.js';
+import { schemaLock } from '../../db/schemaScope.js';
 import { type Exclusive, msSince } from '@punyts/statenet/edge';
 
 
@@ -7,7 +8,7 @@ import { type Exclusive, msSince } from '@punyts/statenet/edge';
 
 
 /**
- * One holder at a time per key across the servers of `db`: a session advisory lock on a connection of its own, which is
+ * One holder at a time per key across the servers of `db` in its schema: a session advisory lock (`schemaLock`) on a connection of its own, which is
  * closed afterwards rather than returned to the pool, so the lock can never outlive the work. Callers of one key on this
  * server queue here before they take a connection: waiting in `pg_advisory_lock`, each would hold one, and enough of
  * them would leave the holder's own work none.
@@ -21,7 +22,7 @@ export function databaseExclusive(db: Database): Exclusive {
             const client = await db.pool.connect();
             let taken: number | undefined;
             try {
-                await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [`magnetic:${key}`]);
+                await client.query(`SELECT pg_advisory_lock(${schemaLock('$1')})`, [`magnetic:${key}`]);
                 taken = performance.now();
                 report('statenet-pg.storage', 'Lock taken', { key, waitedMs: msSince(asked) });
                 return await work();

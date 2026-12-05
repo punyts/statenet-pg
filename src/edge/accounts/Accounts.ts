@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Database, Queryable } from '../../index.js';
+import { schemaLock } from '../../db/schemaScope.js';
 import { EMAIL_PROVIDER, type AccountStore } from '@punyts/statenet/edge';
 import type { Identity, Profile, User } from '@punyts/statenet/edge';
 
@@ -53,7 +54,7 @@ export class Accounts implements AccountStore {
         const verified = profile.email !== undefined && profile.emailVerified === true;
         return this.db.transaction(async (tx) => {
             // Lock the identity, so two first sign-ins of it at once wait for each other
-            await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`identity:${identity.provider}:${identity.subject}`]);
+            await tx.query(`SELECT pg_advisory_xact_lock(${schemaLock('$1')})`, [`identity:${identity.provider}:${identity.subject}`]);
             const existing = (await tx.query<{ user_id: string }>('SELECT user_id FROM identity WHERE provider = $1 AND subject = $2', [identity.provider, identity.subject])).rows[0];
             if (existing !== undefined) {
                 const row = (
@@ -86,7 +87,7 @@ export class Accounts implements AccountStore {
         const given = name?.trim().slice(0, 200) ?? '';
         const identity: Identity = { provider: EMAIL_PROVIDER, subject: address };
         return this.db.transaction(async (tx) => {
-            await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`identity:${identity.provider}:${identity.subject}`]);
+            await tx.query(`SELECT pg_advisory_xact_lock(${schemaLock('$1')})`, [`identity:${identity.provider}:${identity.subject}`]);
             const userId =
                 (await tx.query<{ user_id: string }>('SELECT user_id FROM identity WHERE provider = $1 AND subject = $2', [identity.provider, identity.subject])).rows[0]?.user_id ??
                 (await tx.query<{ id: string }>('SELECT id FROM app_user WHERE lower(email) = $1 AND email_verified ORDER BY created_at, id LIMIT 1', [address])).rows[0]?.id;

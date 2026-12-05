@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { report } from '@punyts/core';
 import type { Database } from './Database.js';
 import { msSince } from './Database.js';
+import { schemaLock } from './schemaScope.js';
 
 /** A folder of numbered SQL files with one owner: `0001_people.sql`, `0002_orgs.sql`, ... */
 export interface MigrationSet {
@@ -19,8 +20,8 @@ export interface Migration {
 }
 
 const FILE = /^(\d{4})_([a-z0-9_]+)\.sql$/;
-/** The advisory lock every migrator takes, so two servers starting at once never migrate together */
-const LOCK = 7_340_271_022;
+/** The advisory lock every migrator of a schema takes (`schemaLock`), so two servers starting at once never migrate together */
+const LOCK = 'statenet-pg.migrate';
 const MIGRATE_CATEGORY = 'statenet-pg.migrate';
 
 const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS schema_migration (
@@ -64,7 +65,7 @@ export async function migrate(db: Database, sets: readonly MigrationSet[]): Prom
     const client = await db.pool.connect();
     try {
         const waited = performance.now();
-        await client.query('SELECT pg_advisory_lock($1)', [LOCK]);
+        await client.query(`SELECT pg_advisory_lock(${schemaLock('$1')})`, [LOCK]);
         report(MIGRATE_CATEGORY, 'Migration lock taken', { owners: sets.map((set) => set.owner), ms: msSince(waited) });
         await client.query(CREATE_TABLE);
         const applied: Migration[] = [];
@@ -88,7 +89,7 @@ export async function migrate(db: Database, sets: readonly MigrationSet[]): Prom
         }
         return applied;
     } finally {
-        await client.query('SELECT pg_advisory_unlock($1)', [LOCK]).catch(() => undefined);
+        await client.query(`SELECT pg_advisory_unlock(${schemaLock('$1')})`, [LOCK]).catch(() => undefined);
         client.release();
     }
 }

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chunksOf, isStreamOwner, STREAM_HASH, STREAM_HEAD_BYTES } from '@punyts/statenet';
 import type { StoredStream, StreamPut, StreamRange, StreamStore } from '@punyts/statenet';
 import type { Database, Queryable } from '../db/Database.js';
+import { schemaLock } from '../db/schemaScope.js';
 
 /** The bytes of one `stream_chunk` row (1 MiB) */
 export const STREAM_CHUNK_BYTES = 1024 * 1024;
@@ -197,12 +198,12 @@ export class PgStreamStore implements StreamStore {
         const client = await this.db.pool.connect();
         let broken = false;
         try {
-            const taken = await client.query<{ taken: boolean }>('SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS taken', [key]);
+            const taken = await client.query<{ taken: boolean }>(`SELECT pg_try_advisory_lock(${schemaLock('$1')}) AS taken`, [key]);
             if (taken.rows[0]?.taken !== true) return undefined;
             try {
                 return await work();
             } finally {
-                await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]).catch(() => {
+                await client.query(`SELECT pg_advisory_unlock(${schemaLock('$1')})`, [key]).catch(() => {
                     broken = true;
                 });
             }

@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **Advisory locks and notification channels are scoped to the schema.** Both belong to the whole database, so two
+  schemas on one database (parallel test files in CI) waited on each other's `seed-owners`, `server-orgs` and
+  authority locks and heard each other's claim notices. `schemaLock` mixes `current_schema()` into every lock key (the
+  migrator, `databaseExclusive`, the stream store, accounts) and `schemaChannel`/`listenInSchema` name a channel per
+  schema; `LocalClaims` uses them. Fix. Test: `src/db/schemaScope.test.ts`.
 - **An instance's history is stored with its namespace** (statenet's docs/design/instance-layers-and-history.md).
   `namespace_head.history` (`json`) holds the newest changes for undo, trimmed to `HISTORY_WINDOW` (100) on every save.
   Breaking: the baseline changed; reset the database. Test: `src/state/directory.test.ts`.

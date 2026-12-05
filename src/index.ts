@@ -1,3 +1,4 @@
+export { listenInSchema, schemaChannel, schemaLock, unlistenInSchema } from './db/schemaScope.js';
 export { createDatabase, isUniqueViolation, msSince } from './db/Database.js';
 export type { Database, DatabaseOptions, Queryable, TransactionOptions } from './db/Database.js';
 export { assertMigrated, grantAggregateRole, grantAppRole, heldRole, migrate, pendingMigrations, readMigrations, STATE_TABLES } from './db/migrate.js';

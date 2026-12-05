@@ -2,8 +2,9 @@ import { report } from '@punyts/core';
 import type { Change } from '@punyts/state-sync';
 import type { Access, OwnerNode, WriteOutcome } from '@punyts/state-sync/authority';
 import type { Database } from '../index.js';
+import { listenInSchema, schemaChannel, unlistenInSchema } from '../db/schemaScope.js';
 
-/** The channel a server without a mesh asks another on the same database to let a namespace go (`pg_notify`) */
+/** The channel a server without a mesh asks another in the same database schema to let a namespace go (`pg_notify`, `schemaChannel`) */
 export const CLAIM_CHANNEL = 'statenet_claim';
 
 /** The category of the claims' reports: a namespace asked for, let go, or still held when the wait ran out */
@@ -65,7 +66,7 @@ export async function localClaims(db: Database, node: Node, options: LocalClaims
         const holder = (await db.query<{ node: string }>('SELECT node FROM namespace_owner WHERE address = $1 AND lease_until > now()', [address])).rows[0]?.node;
         if (holder === undefined || holder === node.id) return;
         const notice: ClaimNotice = { n: holder, a: address, by: node.id };
-        await db.query('SELECT pg_notify($1, $2)', [CLAIM_CHANNEL, JSON.stringify(notice)]);
+        await db.query(`SELECT pg_notify(${schemaChannel('$1')}, $2)`, [CLAIM_CHANNEL, JSON.stringify(notice)]);
     };
     const patient = patientNode(node, { waitMs, ask, closed: () => closed });
 
@@ -82,7 +83,7 @@ export async function localClaims(db: Database, node: Node, options: LocalClaims
         for (const { change, access, done } of handoff.queued) void patient.write(address, change, node.id, access).then(done);
     };
     const onNotice = (message: { channel: string; payload?: string }): void => {
-        if (message.channel !== CLAIM_CHANNEL || message.payload === undefined) return;
+        if (message.channel !== channel || message.payload === undefined) return;
         try {
             const asked = JSON.parse(message.payload) as Partial<ClaimNotice>;
             if (asked.n !== node.id || typeof asked.a !== 'string' || typeof asked.by !== 'string' || asked.by === node.id) return;
@@ -94,6 +95,8 @@ export async function localClaims(db: Database, node: Node, options: LocalClaims
 
     /** The listening connection, made again after it fails */
     let client: PoolClient | undefined;
+    /** The claims channel of the database schema, named once listening */
+    let channel = CLAIM_CHANNEL;
     const listen = async (): Promise<void> => {
         const made = await db.pool.connect();
         const lost = (): void => {
@@ -113,7 +116,7 @@ export async function localClaims(db: Database, node: Node, options: LocalClaims
         made.on('error', lost);
         made.on('end', lost);
         client = made;
-        await made.query(`LISTEN ${CLAIM_CHANNEL}`);
+        channel = await listenInSchema(made, CLAIM_CHANNEL);
     };
     await listen();
     return {
@@ -123,7 +126,7 @@ export async function localClaims(db: Database, node: Node, options: LocalClaims
             const open = client;
             client = undefined;
             if (open === undefined) return;
-            await open.query(`UNLISTEN ${CLAIM_CHANNEL}`).catch(() => undefined);
+            await unlistenInSchema(open, channel).catch(() => undefined);
             open.removeAllListeners();
             open.release();
         }

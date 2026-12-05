@@ -15,7 +15,8 @@ duration, never a value).
 ## Migrations
 
 A migration set is a folder of numbered SQL files with one owner. `migrate(db, sets)` applies the pending files of
-each set in the order given, under one advisory lock; `assertMigrated` refuses a database that is behind.
+each set in the order given, under one advisory lock of the schema (`schemaLock`; advisory locks and channels
+belong to the whole database, so every lock key and channel name carries `current_schema()`); `assertMigrated` refuses a database that is behind.
 `STATENET_PG_MIGRATIONS` makes the state tables (`state_node`, `state_change`, `namespace_head`, `pending_request`),
 `statenet_node`, `namespace_owner` and `app_workspace_ids()`. It runs before any set that uses them, such as
 `@punyts/stateui-pg`'s.
