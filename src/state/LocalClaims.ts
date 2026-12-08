@@ -161,7 +161,7 @@ export function patientNode(
             for (;;) {
                 if (await node.claim(address)) return true;
                 if (closed() || Date.now() > until) {
-                    report(CLAIMS_CATEGORY, 'Namespace still held by another server', { node: node.id, waitedMs: waitMs });
+                    report(CLAIMS_CATEGORY, 'Namespace still held by another server', { node: node.id, address, waitedMs: waitMs });
                     return false;
                 }
                 await ask();

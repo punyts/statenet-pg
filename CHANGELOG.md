@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **The claims report names the namespace still held.** "Namespace still held by another server" carries its
+  address beside the node and the wait.
 - **`PgOwnershipStore.renew` renews every lease of a node in one statement**: `UPDATE … FROM unnest(addresses,
   epochs) … RETURNING address`, giving the addresses the node still owns. Magnetic's start never finished installing
   the library seed while each of its 2,523 namespaces renewed with its own UPDATE every few seconds. Breaking: the
