@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **Owner 6, the shapes org, is a system owner.** `edge-migrations/0001_edge.sql` names it beside the theme org.
+  Covered by statenet-server's `src/storage/ownerNumbers.test.ts`.
 - **The claims report names the namespace still held.** "Namespace still held by another server" carries its
   address beside the node and the wait.
 - **`PgOwnershipStore.renew` renews every lease of a node in one statement**: `UPDATE … FROM unnest(addresses,
