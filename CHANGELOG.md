@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **The images org's owner number.** The edge migration numbers workspace `00000000-0000-4000-8000-000000000008`
+  "Images" as owner 8. Tests: statenet-server `src/storage/ownerNumbers.test.ts`.
 - **Owner 6, the shapes org, is a system owner.** `edge-migrations/0001_edge.sql` names it beside the theme org.
   Covered by statenet-server's `src/storage/ownerNumbers.test.ts`.
 - **The claims report names the namespace still held.** "Namespace still held by another server" carries its
