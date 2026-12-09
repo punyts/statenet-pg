@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **`PgByteStore` replaces `PgStreamStore`.** The warm byte store over the `stream` and `stream_chunk` tables
+  (names kept, no migration) implements state-sync's `ByteStore`. Breaking: `PgStreamStore` is removed.
+  Tests: `src/state/bytes.test.ts`.
 - **Owner 9, the scene org, is a system owner.** `edge-migrations/0001_edge.sql` names it beside the shapes org.
   Covered by statenet-server's `src/storage/ownerNumbers.test.ts`.
 - **The images org's owner number.** The edge migration numbers workspace `00000000-0000-4000-8000-000000000008`

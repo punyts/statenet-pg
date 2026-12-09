@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chunksOf, isStreamOwner, STREAM_HASH, STREAM_HEAD_BYTES } from '@punyts/statenet';
-import type { StoredStream, StreamPut, StreamRange, StreamStore } from '@punyts/statenet';
+import { BYTES_HASH, BYTES_HEAD, chunksOf, isBytesOwner } from '@punyts/state-sync/authority';
+import type { ByteRange, ByteStore, BytesPut, StoredBytes } from '@punyts/state-sync/authority';
 import type { Database, Queryable } from '../db/Database.js';
 import { schemaLock } from '../db/schemaScope.js';
 
@@ -19,8 +19,8 @@ const AT_MS = "timestamptz 'epoch' + $4::bigint * interval '1 millisecond'";
 class TooLarge extends Error {}
 
 const checked = (owner: string, hash?: string): void => {
-    if (!isStreamOwner(owner)) throw new Error('A stream owner is letters, digits, _ and -');
-    if (hash !== undefined && !STREAM_HASH.test(hash)) throw new Error('A stream hash is 64 lower-case hex digits');
+    if (!isBytesOwner(owner)) throw new Error('A byte owner is letters, digits, _ and -');
+    if (hash !== undefined && !BYTES_HASH.test(hash)) throw new Error('A byte hash is 64 lower-case hex digits');
 };
 
 /** Joins chunks into rows of exactly `STREAM_CHUNK_BYTES` (the last one shorter) */
@@ -46,14 +46,15 @@ async function* rowsOf(content: AsyncIterable<Uint8Array>, onChunk: (chunk: Uint
 }
 
 /**
- * The stream store over Postgres (docs/design/statenet-media.md, "Stream store"): `stream` holds each stream's size and
- * when it was stored, `stream_chunk` its bytes in 1 MiB rows, both under one workspace's row-level security. A put
+ * The warm byte store over Postgres (docs/design/statenet-media.md, "The node keeps the bytes in tiers"): `stream` holds
+ * the size of each byte value by owner and hash and when it was stored, `stream_chunk` its bytes in 1 MiB rows (the
+ * tables keep the names they had before byte values), both under one workspace's row-level security. A put
  * writes each row in a short statement of its own under a pending key (`pending-<started ms>-<uuid>`), so no
  * transaction stays open while the bytes arrive, and takes the hash in one transaction once every byte is in: a stream
  * is there whole or not at all. A put that fails removes its rows; one cut short by a crash is removed by `cleanUp`.
  * Two puts of the same bytes at once both answer stored, the later one as not created
  */
-export class PgStreamStore implements StreamStore {
+export class PgByteStore implements ByteStore {
     constructor(
         private readonly db: Database,
         private readonly workspaceId: string,
@@ -64,19 +65,19 @@ export class PgStreamStore implements StreamStore {
         return this.db.transaction(work, { workspaceIds: [this.workspaceId] });
     }
 
-    async put(owner: string, content: AsyncIterable<Uint8Array> | Uint8Array, maxBytes: number): Promise<StreamPut> {
+    async put(owner: string, content: AsyncIterable<Uint8Array> | Uint8Array, maxBytes: number): Promise<BytesPut> {
         checked(owner);
         const pending = `pending-${this.now()}-${randomUUID()}`;
         const hasher = createHash('sha256');
-        const head = new Uint8Array(STREAM_HEAD_BYTES);
+        const head = new Uint8Array(BYTES_HEAD);
         let headLength = 0;
         let size = 0;
         let n = 0;
         const onChunk = (chunk: Uint8Array): void => {
             size += chunk.byteLength;
             if (size > maxBytes) throw new TooLarge();
-            if (headLength < STREAM_HEAD_BYTES) {
-                const part = chunk.subarray(0, STREAM_HEAD_BYTES - headLength);
+            if (headLength < BYTES_HEAD) {
+                const part = chunk.subarray(0, BYTES_HEAD - headLength);
                 head.set(part, headLength);
                 headLength += part.byteLength;
             }
@@ -124,7 +125,7 @@ export class PgStreamStore implements StreamStore {
         }
     }
 
-    async stat(owner: string, hash: string): Promise<StoredStream | undefined> {
+    async stat(owner: string, hash: string): Promise<StoredBytes | undefined> {
         checked(owner, hash);
         const rows = await this.within((tx) =>
             tx.query<{ size: string | number; stored: string | number }>(`SELECT size, ${STORED_MS} AS stored FROM stream WHERE workspace_id = $1 AND owner = $2 AND hash = $3`, [this.workspaceId, owner, hash])
@@ -133,7 +134,7 @@ export class PgStreamStore implements StreamStore {
         return row === undefined ? undefined : { hash, size: Number(row.size), storedAt: Number(row.stored) };
     }
 
-    async open(owner: string, hash: string, range?: StreamRange): Promise<AsyncIterable<Uint8Array> | undefined> {
+    async open(owner: string, hash: string, range?: ByteRange): Promise<AsyncIterable<Uint8Array> | undefined> {
         const found = await this.stat(owner, hash);
         if (found === undefined) return undefined;
         const start = range?.start ?? 0;
@@ -172,7 +173,7 @@ export class PgStreamStore implements StreamStore {
         });
     }
 
-    async list(owner: string): Promise<readonly StoredStream[]> {
+    async list(owner: string): Promise<readonly StoredBytes[]> {
         checked(owner);
         const rows = await this.within((tx) =>
             tx.query<{ hash: string; size: string | number; stored: string | number }>(`SELECT hash, size, ${STORED_MS} AS stored FROM stream WHERE workspace_id = $1 AND owner = $2 ORDER BY hash`, [this.workspaceId, owner])

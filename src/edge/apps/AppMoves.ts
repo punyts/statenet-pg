@@ -3,8 +3,8 @@ import type { Database } from '../../index.js';
 import { Permissions } from '../permissions/Permissions.js';
 
 /**
- * Moves of apps from a person's workspace into an org's (`app_move`). The move's transaction copies the streams the app
- * holds into the org's stream store (the personal store keeps its own until its collection lets them go), moves the
+ * Moves of apps from a person's workspace into an org's (`app_move`). The move's transaction copies the bytes the app
+ * refers to into the org's byte store (the personal store keeps its own until its collection lets them go), moves the
  * app's rows in each app table by `workspace_id` and `app_id` (`chat_entry`, and the ones given), its links and the
  * entries of the people who opened them, makes the mover its creator in the org, and writes the audit log
  */
@@ -37,7 +37,7 @@ export class AppMoves implements AppMoveStore {
         await this.db.transaction(
             async (tx) => {
                 const instanceHashes = await tx.query<{ hash: string }>(
-                    "SELECT DISTINCT m[1] AS hash FROM state_node, regexp_matches(value::text, 'sha256:([0-9a-f]{64})', 'g') AS m WHERE workspace_id = $1 AND split_part(address, '/', 2) = 'instance' AND split_part(address, '/', 3) IN ($2, $2 || '.test')",
+                    "SELECT DISTINCT m[1] AS hash FROM state_node, regexp_matches(value::text, '@bytes.{1,4}([0-9a-f]{64})', 'g') AS m WHERE workspace_id = $1 AND split_part(address, '/', 2) = 'instance' AND split_part(address, '/', 3) IN ($2, $2 || '.test')",
                     [from, appId]
                 );
                 const hashes = [...new Set([...input.partHashes, ...instanceHashes.rows.map((row) => row.hash)])];

@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
-import { readAll, streamUsage } from '@punyts/statenet';
+import { readAll } from '@punyts/state-sync/authority';
+import type { ByteStore } from '@punyts/state-sync/authority';
+
+const streamUsage = async (store: ByteStore, owner: string): Promise<number> => (await store.list(owner)).reduce((sum, stored) => sum + stored.size, 0);
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { STATENET_PG_MIGRATIONS } from '../migrations.js';
 import { createTestDatabase } from '../testing/testDatabase.js';
 import type { TestDatabase } from '../testing/testDatabase.js';
-import { PgStreamStore, STREAM_CHUNK_BYTES } from './PgStreamStore.js';
+import { PgByteStore, STREAM_CHUNK_BYTES } from './PgByteStore.js';
 
 const WORKSPACE = 'c0000000-0000-4000-8000-0000000000cc';
 const OTHER = 'c0000000-0000-4000-8000-0000000000dd';
@@ -30,7 +33,7 @@ const pattern = (size: number): Uint8Array => Uint8Array.from({ length: size }, 
 describe('the Postgres stream store', () => {
     it('should put a stream across several 1 MiB rows and read it back whole', async () => {
         // Arrange
-        const store = new PgStreamStore(test.db, WORKSPACE);
+        const store = new PgByteStore(test.db, WORKSPACE);
         const data = pattern(2 * STREAM_CHUNK_BYTES + 123);
 
         // Act
@@ -46,7 +49,7 @@ describe('the Postgres stream store', () => {
 
     it('should read a range that spans two rows, both ends included', async () => {
         // Arrange
-        const store = new PgStreamStore(test.db, WORKSPACE);
+        const store = new PgByteStore(test.db, WORKSPACE);
         const data = pattern(STREAM_CHUNK_BYTES + 50);
         const put = await store.put('1000000002', data, 10 * STREAM_CHUNK_BYTES);
         const hash = put.kind === 'stored' ? put.hash : '';
@@ -62,7 +65,7 @@ describe('the Postgres stream store', () => {
 
     it('should keep the same bytes once and keep nothing of one over the limit', async () => {
         // Arrange
-        const store = new PgStreamStore(test.db, WORKSPACE);
+        const store = new PgByteStore(test.db, WORKSPACE);
         await store.put('1000000003', new TextEncoder().encode('same'), 100);
 
         // Act
@@ -80,8 +83,8 @@ describe('the Postgres stream store', () => {
 
     it('should remove a stream, and show nothing of one workspace to another', async () => {
         // Arrange
-        const store = new PgStreamStore(test.db, WORKSPACE);
-        const other = new PgStreamStore(test.db, OTHER);
+        const store = new PgByteStore(test.db, WORKSPACE);
+        const other = new PgByteStore(test.db, OTHER);
         const put = await store.put('1000000004', new TextEncoder().encode('mine'), 100);
         const hash = put.kind === 'stored' ? put.hash : '';
 
@@ -97,7 +100,7 @@ describe('the Postgres stream store', () => {
 
     it('should hold no transaction open while the bytes arrive, and leave no rows of a put whose source fails', async () => {
         // Arrange
-        const store = new PgStreamStore(test.db, WORKSPACE);
+        const store = new PgByteStore(test.db, WORKSPACE);
         let open = -1;
         async function* failing(): AsyncIterable<Uint8Array> {
             yield pattern(STREAM_CHUNK_BYTES + 10);
@@ -118,7 +121,7 @@ describe('the Postgres stream store', () => {
 
     it('should answer two puts of the same bytes at once as stored once, and keep bytes stored again from an earlier removal', async () => {
         // Arrange
-        const store = new PgStreamStore(test.db, WORKSPACE);
+        const store = new PgByteStore(test.db, WORKSPACE);
         const data = new TextEncoder().encode('twice');
 
         // Act
@@ -137,7 +140,7 @@ describe('the Postgres stream store', () => {
 
     it('should clean up the rows of a put cut short, and run one exclusive work for an owner at a time', async () => {
         // Arrange
-        const store = new PgStreamStore(test.db, WORKSPACE);
+        const store = new PgByteStore(test.db, WORKSPACE);
         const old = Date.now() - 2 * 60 * 60 * 1000;
         await test.db.transaction((tx) => tx.query('INSERT INTO stream_chunk (workspace_id, owner, hash, n, bytes) VALUES ($1, $2, $3, 0, $4)', [WORKSPACE, '1000000007', `pending-${old}-x`, Buffer.from('cut')]), { workspaceIds: [WORKSPACE] });
         await test.db.transaction((tx) => tx.query('INSERT INTO stream_chunk (workspace_id, owner, hash, n, bytes) VALUES ($1, $2, $3, 0, $4)', [WORKSPACE, '1000000007', `pending-${Date.now()}-y`, Buffer.from('busy')]), { workspaceIds: [WORKSPACE] });

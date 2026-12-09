@@ -33,10 +33,11 @@ of its own.
 - `PgEpochStorage` is state-sync's `EpochStorage` over those tables: a save under an older epoch than the
   namespace's head is refused with `FencedError`, and `saveBatch` saves several namespaces in one transaction.
 - `PgOwnershipStore` and `PgDirectory` hold which owner node has each namespace and the nodes that heartbeat.
-- `PgStreamStore(db, workspaceId)` is statenet's `StreamStore` (stored media) over `stream` and `stream_chunk`: the
-  bytes in 1 MiB rows (`STREAM_CHUNK_BYTES`), written under a pending key and named by their hash once every byte is
-  in, so a range reads only the rows it needs. Both tables have the workspace row-level security; they are not state
-  tables, so the app role writes them.
+- `PgByteStore(db, workspaceId)` is state-sync's `ByteStore`, the warm tier of byte values
+  (docs/design/statenet-media.md), over `stream` and `stream_chunk`: each owner's byte values by SHA-256 hash, in
+  1 MiB rows (`STREAM_CHUNK_BYTES`), written under a pending key and named by their hash once every byte is in, so a
+  range reads only the rows it needs. A copy of a record under the same owner shares the stored bytes. Both tables
+  have the workspace row-level security; they are not state tables, so the app role writes them.
 
 ### Who acted
 `state_change.actor` and `state_node.actor` hold who made a change, a person or agent id set by the node that ordered

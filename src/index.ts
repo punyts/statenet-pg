@@ -9,6 +9,6 @@ export type { JsonObject, StatePlace, StateRead, StateWriteOptions } from './sta
 export { HISTORY_WINDOW, PgDirectory, PgEpochStorage, PgOwnershipStore, STATENET_AUTHORITY } from './state/PgDirectory.js';
 export type { NamespaceSave } from './state/PgDirectory.js';
 export { aggregateStorage, PgAuthorityKeys, PgNamespaceWorkspaces, PgOwnerStore } from './state/nodeStores.js';
-export { PgStreamStore, STREAM_CHUNK_BYTES } from './state/PgStreamStore.js';
+export { PgByteStore, STREAM_CHUNK_BYTES } from './state/PgByteStore.js';
 export { CLAIM_CHANNEL, CLAIMS_CATEGORY, localClaims, patientNode } from './state/LocalClaims.js';
 export type { LocalClaims, LocalClaimsOptions } from './state/LocalClaims.js';
