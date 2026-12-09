@@ -355,7 +355,7 @@ CREATE TABLE share_answer (
 );
 
 -- Magnetic's owners that are nobody's account (`src/inspector/constants.ts`), the same numbers on every database:
--- the system owner 1 and the seed owners demo 2, showcase 3, library 4, the theme org 5, the shapes org 6 and the images org 8 (statenet's SEED_OWNERS, 1 to 99 are kept for seeds), and
+-- the system owner 1 and the seed owners demo 2, showcase 3, library 4, the theme org 5, the shapes org 6, the images org 8 and the scene org 9 (statenet's SEED_OWNERS, 1 to 99 are kept for seeds), and
 -- Magnetic's own pages at 100. People and orgs take numbers from 1,000,000,000 (statenet's RESERVED_OWNERS)
 CREATE TABLE statenet_system_owner (
     id uuid NOT NULL,
@@ -610,7 +610,7 @@ CREATE TABLE app_move (
     CONSTRAINT app_move_pkey PRIMARY KEY (user_id, app_id)
 );
 
--- The system and seed owners: Magnetic's own apps (1), the demo (2), the showcase (3), the library (4), the theme org (5), the shapes org (6), the images org (8) and the
+-- The system and seed owners: Magnetic's own apps (1), the demo (2), the showcase (3), the library (4), the theme org (5), the shapes org (6), the images org (8), the scene org (9) and the
 -- workspace of Magnetic's page drafts (100)
 INSERT INTO statenet_system_owner (id, name, owner_number) VALUES
     ('00000000-0000-4000-8000-000000000000', 'Magnetic', 1),
@@ -620,5 +620,6 @@ INSERT INTO statenet_system_owner (id, name, owner_number) VALUES
     ('00000000-0000-4000-8000-000000000005', 'Themes', 5),
     ('00000000-0000-4000-8000-000000000006', 'Shapes', 6),
     ('00000000-0000-4000-8000-000000000008', 'Images', 8),
+    ('00000000-0000-4000-8000-000000000009', 'Scene', 9),
     ('00000000-0000-4000-8000-000000000001', 'Magnetic pages', 100);
 
