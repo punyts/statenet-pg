@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Breaking. The edge baseline no longer inserts the system and seed owners.** `statenet_system_owner` is filled at
+  each server start from statenet's `SYSTEM_OWNERS`, so a new seed owner reaches a database migrated before it (the
+  2026-12-09 deploy crash-looped on owner 6). Covered by statenet-server's `src/storage/ownerNumbers.test.ts`.
 - **A state write is a few statements, not two per row.** `PgStateStore.write` deletes, upserts and logs each
   revision's rows in one statement apiece (`json_to_recordset`). A fresh database's first start, which installs
   every seed owner, fell from about 470 s to 180 s. Tests: `src/state/state.test.ts`, `src/state/seed.test.ts`.
