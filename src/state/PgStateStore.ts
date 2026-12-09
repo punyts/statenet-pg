@@ -12,6 +12,15 @@ interface NodeRow {
     value: Json;
 }
 
+/** One row of a revision's log */
+interface ChangeRow {
+    seq: number;
+    path: string;
+    op: 'set' | 'delete';
+    value: Json;
+    actor: string | null;
+}
+
 /** A subtree read back: its value in key order, what the store keeps about its object rows by path, and the namespace's revision */
 export interface StateRead {
     readonly value: JsonObject | undefined;
@@ -135,19 +144,24 @@ export class PgStateStore {
         const revision = options.revision ?? head + 1;
         const logged = options.log !== false;
         const actorAt = (path: string): string | null => (typeof options.actor === 'function' ? options.actor(path) : options.actor) ?? null;
-        let seq = 0;
-        for (const row of removed) {
-            await tx.query('DELETE FROM state_node WHERE address = $1 AND path = $2', [place.address, row.path]);
-            if (logged && !after.has(row.path)) await this.log(tx, place, revision, (seq += 1), options.id, row.path, 'delete', null, actorAt(row.path));
+        // one statement per kind of write, not one per row: a seed lands thousands of namespaces of many rows each
+        const changes: ChangeRow[] = [];
+        if (removed.length > 0) {
+            await tx.query('DELETE FROM state_node WHERE address = $1 AND path = ANY($2::text[])', [place.address, removed.map((row) => row.path)]);
+            if (logged) for (const row of removed) changes.push({ seq: changes.length + 1, path: row.path, op: 'delete', value: null, actor: actorAt(row.path) });
         }
-        for (const row of changed) {
+        if (changed.length > 0) {
+            const rows = changed.map((row) => ({ path: row.path, parent: row.parent, position: row.position, kind: row.kind, value: row.value === null ? null : JSON.stringify(row.value), actor: actorAt(row.path) }));
             await tx.query(
-                `INSERT INTO state_node (workspace_id, address, path, parent, position, kind, value, revision, epoch, actor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                `INSERT INTO state_node (workspace_id, address, path, parent, position, kind, value, revision, epoch, actor)
+                 SELECT $1, $2, r.path, r.parent, r.position, r.kind, r.value::json, $4, $5, r.actor
+                 FROM json_to_recordset($3::json) AS r(path text, parent text, position integer, kind text, value text, actor text)
                  ON CONFLICT (address, path) DO UPDATE SET workspace_id = EXCLUDED.workspace_id, parent = EXCLUDED.parent, position = EXCLUDED.position, kind = EXCLUDED.kind, value = EXCLUDED.value, revision = EXCLUDED.revision, epoch = EXCLUDED.epoch, actor = EXCLUDED.actor`,
-                [place.workspaceId, place.address, row.path, row.parent, row.position, row.kind, row.value === null ? null : JSON.stringify(row.value), revision, options.epoch ?? 0, actorAt(row.path)]
+                [place.workspaceId, place.address, JSON.stringify(rows), revision, options.epoch ?? 0]
             );
-            if (logged) await this.log(tx, place, revision, (seq += 1), options.id, row.path, 'set', row.value, actorAt(row.path));
+            if (logged) for (const row of changed) changes.push({ seq: changes.length + 1, path: row.path, op: 'set', value: row.value, actor: actorAt(row.path) });
         }
+        if (changes.length > 0) await this.log(tx, place, revision, options.id, changes);
         await tx.query('UPDATE namespace_head SET revision = $2, durable_revision = $2, updated_at = now() WHERE address = $1', [place.address, revision]);
         return revision;
     }
@@ -195,17 +209,14 @@ export class PgStateStore {
         return { revision: Number(row?.revision ?? 0), epoch: Number(row?.epoch ?? 0) };
     }
 
-    private async log(tx: Queryable, place: StatePlace, revision: number, seq: number, id: string | undefined, path: string, op: 'set' | 'delete', value: Json, actor: string | null): Promise<void> {
-        await tx.query('INSERT INTO state_change (workspace_id, address, revision, seq, id, path, op, value, actor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [
-            place.workspaceId,
-            place.address,
-            revision,
-            seq,
-            id ?? null,
-            path,
-            op,
-            value === null ? null : JSON.stringify(value),
-            actor
-        ]);
+    /** Logs one revision's changes in one statement */
+    private async log(tx: Queryable, place: StatePlace, revision: number, id: string | undefined, changes: readonly ChangeRow[]): Promise<void> {
+        const rows = changes.map((change) => ({ ...change, value: change.value === null ? null : JSON.stringify(change.value) }));
+        await tx.query(
+            `INSERT INTO state_change (workspace_id, address, revision, seq, id, path, op, value, actor)
+             SELECT $1, $2, $3, r.seq, $4, r.path, r.op, r.value::json, r.actor
+             FROM json_to_recordset($5::json) AS r(seq integer, path text, op text, value text, actor text)`,
+            [place.workspaceId, place.address, revision, id ?? null, JSON.stringify(rows)]
+        );
     }
 }

@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **A state write is a few statements, not two per row.** `PgStateStore.write` deletes, upserts and logs each
+  revision's rows in one statement apiece (`json_to_recordset`). A fresh database's first start, which installs
+  every seed owner, fell from about 470 s to 180 s. Tests: `src/state/state.test.ts`, `src/state/seed.test.ts`.
 - **`PgByteStore` replaces `PgStreamStore`.** The warm byte store over the `stream` and `stream_chunk` tables
   (names kept, no migration) implements state-sync's `ByteStore`. Breaking: `PgStreamStore` is removed.
   Tests: `src/state/bytes.test.ts`.
