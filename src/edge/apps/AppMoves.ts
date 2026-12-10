@@ -37,7 +37,12 @@ export class AppMoves implements AppMoveStore {
         await this.db.transaction(
             async (tx) => {
                 const instanceHashes = await tx.query<{ hash: string }>(
-                    "SELECT DISTINCT m[1] AS hash FROM state_node, regexp_matches(value::text, '@bytes.{1,4}([0-9a-f]{64})', 'g') AS m WHERE workspace_id = $1 AND split_part(address, '/', 2) = 'instance' AND split_part(address, '/', 3) IN ($2, $2 || '.test')",
+                    // the state, and the log and history its changes keep, which undo and catch-up send again
+                    `SELECT DISTINCT m[1] AS hash FROM (
+                         SELECT address, value FROM state_node WHERE workspace_id = $1
+                         UNION ALL SELECT address, value FROM state_change WHERE workspace_id = $1
+                     ) AS held, regexp_matches(value::text, '@bytes.{1,4}([0-9a-f]{64})', 'g') AS m
+                     WHERE split_part(address, '/', 2) = 'instance' AND split_part(address, '/', 3) IN ($2, $2 || '.test')`,
                     [from, appId]
                 );
                 const hashes = [...new Set([...input.partHashes, ...instanceHashes.rows.map((row) => row.hash)])];

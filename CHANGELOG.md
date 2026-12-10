@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Fix: an app move copies the bytes its logged changes refer to.** `AppMoves` reads byte references from
+  `state_change` beside `state_node`, so undo and catch-up after a move find their bytes. Covered by statenet-server's
+  `src/orgs/orgs.test.ts`.
 - **Breaking. The edge baseline no longer inserts the system and seed owners.** `statenet_system_owner` is filled at
   each server start from statenet's `SYSTEM_OWNERS`, so a new seed owner reaches a database migrated before it (the
   2026-12-09 deploy crash-looped on owner 6). Covered by statenet-server's `src/storage/ownerNumbers.test.ts`.
