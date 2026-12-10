@@ -316,6 +316,28 @@ CREATE TABLE agent_credit (
 );
 CREATE INDEX agent_credit_user ON agent_credit USING btree (user_id, at);
 
+-- The packs each owner bought or leases (docs/design/packs.md, "Sold and leased packs"): one row per paid checkout
+-- session; a lease carries its subscription and ends when the subscription does, a sale when its payment is refunded.
+-- A lease's end that came before its checkout is a row of its own (provider_ref 'ended:<subscription>', no buyer).
+-- A pack is <library owner>/<bundle id>
+CREATE TABLE pack_licence (
+    owner_id uuid NOT NULL,
+    pack text NOT NULL,
+    licence text NOT NULL,
+    provider text NOT NULL,
+    provider_ref text NOT NULL,
+    subscription text,
+    payment_intent text,
+    bought_by uuid,
+    at timestamp with time zone DEFAULT now() NOT NULL,
+    ended_at timestamp with time zone,
+    CONSTRAINT pack_licence_licence_check CHECK ((licence = ANY (ARRAY['sale'::text, 'lease'::text]))),
+    CONSTRAINT pack_licence_pkey PRIMARY KEY (provider_ref)
+);
+CREATE INDEX pack_licence_owner ON pack_licence USING btree (owner_id, pack);
+CREATE INDEX pack_licence_subscription ON pack_licence USING btree (subscription);
+CREATE INDEX pack_licence_payment ON pack_licence USING btree (payment_intent);
+
 -- What people send from the editor's bug button (docs/design/magnetic-feedback.md): a bug, a comment or a feature
 -- request, with where it was sent from. Only the server reaches it; it goes with the person's account
 CREATE TABLE feedback (

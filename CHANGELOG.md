@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- **The pack licences.** `PackLicences` keeps the packs each owner bought or leases in `pack_licence` (a new table in
+  the edge baseline), one row per checkout session; a lease ends with its subscription, also when the end comes first, and a sale when its
+  payment is refunded (`payment_intent`). The lookups compare `owner_id` as a uuid, so they use the index. Covered by statenet-server's
+  `src/billing/billing.test.ts` ("Buying and leasing a pack").
 - **Fix: an app move copies the bytes its logged changes refer to.** `AppMoves` reads byte references from
   `state_change` beside `state_node`, so undo and catch-up after a move find their bytes. Covered by statenet-server's
   `src/orgs/orgs.test.ts`.

@@ -13,6 +13,7 @@ export * from './agent/Chats.js';
 export * from './auth/SamlSignIn.js';
 export * from './beta/Beta.js';
 export * from './billing/Credits.js';
+export * from './billing/PackLicences.js';
 export * from './connections/Connections.js';
 export * from './feedback/Feedback.js';
 export * from './grants/OwnerKeys.js';
