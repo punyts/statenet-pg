@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **Licensed under Apache-2.0 instead of MIT.** Apache-2.0 is as permissive as MIT and adds a patent grant. Releases
+  before this one remain under MIT.
 - **The pack licences.** `PackLicences` keeps the packs each owner bought or leases in `pack_licence` (a new table in
   the edge baseline), one row per checkout session; a lease ends with its subscription, also when the end comes first, and a sale when its
   payment is refunded (`payment_intent`). The lookups compare `owner_id` as a uuid, so they use the index. Covered by statenet-server's
