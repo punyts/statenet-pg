@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- **The permission kinds `data` and `created`.** The edge baseline's `permission_kind_check` takes them (reset the
+  database), for record and field rights. Covered by statenet-server's `src/server/recordRights.test.ts`.
 - **Licensed under Apache-2.0 instead of MIT.** Apache-2.0 is as permissive as MIT and adds a patent grant. Releases
   before this one remain under MIT.
 - **The pack licences.** `PackLicences` keeps the packs each owner bought or leases in `pack_licence` (a new table in
