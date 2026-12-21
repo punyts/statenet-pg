@@ -184,8 +184,8 @@ CREATE TABLE workspace (
     user_id uuid,
     org_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT workspace_check CHECK ((((kind = 'personal'::text) AND (user_id IS NOT NULL) AND (org_id IS NULL) AND (id = user_id)) OR ((kind = 'org'::text) AND (org_id IS NOT NULL) AND (user_id IS NULL)))),
-    CONSTRAINT workspace_kind_check CHECK ((kind = ANY (ARRAY['personal'::text, 'org'::text]))),
+    CONSTRAINT workspace_check CHECK ((((kind = 'own'::text) AND (user_id IS NOT NULL) AND (org_id IS NULL) AND (id = user_id)) OR ((kind = 'org'::text) AND (org_id IS NOT NULL) AND (user_id IS NULL)))),
+    CONSTRAINT workspace_kind_check CHECK ((kind = ANY (ARRAY['own'::text, 'org'::text]))),
     CONSTRAINT workspace_org_id_key UNIQUE (org_id),
     CONSTRAINT workspace_pkey PRIMARY KEY (id),
     CONSTRAINT workspace_user_id_key UNIQUE (user_id),
@@ -239,7 +239,7 @@ CREATE TABLE org_sso (
     CONSTRAINT org_sso_org_id_fkey FOREIGN KEY (org_id) REFERENCES org(id) ON DELETE CASCADE
 );
 
--- The org's policies; a policy not set has its default (docs: personalWorkspaces on, externalLinks off, autoJoin off,
+-- The org's policies; a policy not set has its default (docs: externalLinks off, autoJoin off,
 -- requireSso off, every model, data kept, no org budget)
 CREATE TABLE org_policy (
     org_id uuid NOT NULL,

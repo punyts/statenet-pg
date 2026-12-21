@@ -136,25 +136,41 @@ describe('Budgets', () => {
     const U2 = '00000000-0000-4000-8000-0000000000a2';
     const U3 = '00000000-0000-4000-8000-0000000000a3';
 
-    it("should refuse a user over the day's budget until the next UTC day", async () => {
+    /** A workspace of an org, which pays for the turns in it */
+    const ORG = '00000000-0000-4000-8000-0000000000b1';
+
+    it("should refuse a user over the day's budget in an org's apps until the next UTC day", async () => {
+        // Arrange
         const budgets = new Budgets(test.db, { dailyPerUser: 1, monthly: 100 }, clock);
-        expect(await budgets.check(U1)).toBeUndefined();
-        await budgets.charge(U1, 0.6);
-        expect(await budgets.check(U1)).toBeUndefined();
-        await budgets.charge(U1, 0.6);
-        expect(await budgets.check(U1)).toMatch(/today's agent budget/);
-        expect(await budgets.check(U2)).toBeUndefined();
+
+        // Act
+        const first = await budgets.check(U1, ORG);
+        await budgets.charge(U1, 0.6, { workspaceId: ORG });
+        const under = await budgets.check(U1, ORG);
+        await budgets.charge(U1, 0.6, { workspaceId: ORG });
+        const over = await budgets.check(U1, ORG);
+        const other = await budgets.check(U2, ORG);
         now = new Date('2026-11-10T00:00:01Z');
-        expect(await budgets.check(U1)).toBeUndefined();
+        const tomorrow = await budgets.check(U1, ORG);
+
+        // Assert
+        expect([first, under, other, tomorrow]).toEqual([undefined, undefined, undefined, undefined]);
+        expect(over).toMatch(/today's agent budget/);
     });
 
-    it("should refuse everyone once the month's budget is spent, and keep it in the ledger", async () => {
+    it("should refuse turns in orgs' apps once the server's month is spent, and keep it in the ledger", async () => {
+        // Arrange
         const budgets = new Budgets(test.db, { dailyPerUser: 10, monthly: 3 }, clock);
-        await budgets.charge(U1, 2, { model: 'claude-haiku-5-5', usage: { input_tokens: 10, output_tokens: 5 } });
-        await budgets.charge(U2, 1);
-        expect(await budgets.check(U3)).toMatch(/budget for this month/);
-        const again = new Budgets(test.db, { dailyPerUser: 10, monthly: 3 }, clock);
-        expect(await again.spent(U1)).toEqual({ today: 2, total: 2, month: 3, bought: 0 });
+
+        // Act
+        await budgets.charge(U1, 2, { workspaceId: ORG, model: 'claude-haiku-5-5', usage: { input_tokens: 10, output_tokens: 5 } });
+        await budgets.charge(U2, 1, { workspaceId: ORG });
+        const refusal = await budgets.check(U3, ORG);
+        const spent = await new Budgets(test.db, { dailyPerUser: 10, monthly: 3 }, clock).spent(U1);
+
+        // Assert
+        expect(refusal).toMatch(/used for this month/);
+        expect(spent).toEqual({ today: 2, own: 0, month: 3, credit: 0 });
         const rows = (await test.db.query('SELECT user_id, model, input_tokens, dollars FROM agent_request ORDER BY id')).rows;
         expect(rows).toEqual([
             { user_id: U1, model: 'claude-haiku-5-5', input_tokens: 10, dollars: 2 },
@@ -162,42 +178,36 @@ describe('Budgets', () => {
         ]);
     });
 
-    it("should refuse a user who has spent their one-time allowance, whatever the day or month", async () => {
-        const budgets = new Budgets(test.db, { perUserTotal: 5, monthly: 100 }, clock);
-        await budgets.charge(U1, 3);
-        now = new Date('2026-12-02T10:00:00Z');
-        expect(await budgets.check(U1)).toBeUndefined();
-        await budgets.charge(U1, 2.5);
-        expect(await budgets.check(U1)).toContain('your $5 of agent use');
-        expect(await budgets.check(U2)).toBeUndefined();
-        now = new Date('2027-03-01T10:00:00Z');
-        expect(await budgets.check(U1)).toContain('your $5 of agent use');
-        expect(await budgets.spent(U1)).toEqual({ today: 0, total: 5.5, month: 0, bought: 0 });
+    it('should let a person use the agent in their own apps only on what they bought or were given, whatever the day or month', async () => {
+        // Arrange
+        const budgets = new Budgets(test.db, { dailyPerUser: 1, monthly: 3, canBuy: true }, clock);
+
+        // Act
+        const none = await budgets.check(U1, U1);
+        await test.db.query("INSERT INTO agent_credit (id, user_id, kind, dollars, provider, provider_ref) VALUES (gen_random_uuid(), $1, 'payment', 5, 'stripe', 'cs_1')", [U1]);
+        const bought = await budgets.check(U1, U1);
+        await budgets.charge(U1, 4, { workspaceId: U1 });
+        const pastTheDay = await budgets.check(U1, U1);
+        await budgets.charge(U1, 1.5, { workspaceId: U1 });
+        const used = await budgets.check(U1, U1);
+
+        // Assert
+        expect(none).toBe('The agent in your own apps runs on agent use you add, and you have none. Add some under Agent use on Your apps. Everything else still works: your apps, editing by hand and sharing.');
+        expect([bought, pastTheDay]).toEqual([undefined, undefined]);
+        expect(used).toContain('You have used the agent use you added.');
+        expect(await budgets.spent(U1)).toEqual({ today: 5.5, own: 5.5, month: 5.5, credit: 5 });
     });
 
-    it('should give the allowance only to the first people to sign in, and let the others buy agent use', async () => {
-        // Arrange: three people, in the order they first signed in
-        for (const [id, at] of [[U2, '2026-11-01T00:00:00Z'], [U1, '2026-11-02T00:00:00Z'], [U3, '2026-11-03T00:00:00Z']] as const) {
-            await test.db.query('INSERT INTO app_user (id, name, created_at) VALUES ($1, $2, $3)', [id, id.slice(-2), at]);
-        }
-        const budgets = new Budgets(test.db, { perUserTotal: 5, allowanceUsers: 2, monthly: 100, canBuy: true }, clock);
-
-        // Act + Assert
-        expect(await budgets.allowanceOf(U2)).toBe(5);
-        expect(await budgets.allowanceOf(U1)).toBe(5);
-        expect(await budgets.allowanceOf(U3)).toBe(0);
-        expect(await budgets.check(U1)).toBeUndefined();
-        expect(await budgets.check(U3)).toBe('The free agent use of this beta went to its first 2 people. Add more under Agent use on Your apps. Everything else still works: your apps, editing by hand and sharing.');
-        await test.db.query("INSERT INTO agent_credit (id, user_id, kind, dollars, provider, provider_ref) VALUES (gen_random_uuid(), $1, 'payment', 10, 'stripe', 'cs_1')", [U3]);
-        expect(await budgets.check(U3)).toBeUndefined();
-        expect(await new Budgets(test.db, { perUserTotal: 5, monthly: 100 }, clock).allowanceOf(U3)).toBe(5);
-    });
-
-    it('should count only this month toward the monthly budget', async () => {
+    it('should count only this month toward the monthly budget, and only their own workspace toward their credit', async () => {
+        // Arrange
         const budgets = new Budgets(test.db, { dailyPerUser: 10, monthly: 100 }, clock);
-        await budgets.charge(U1, 1);
+
+        // Act
+        await budgets.charge(U1, 1, { workspaceId: U1 });
         now = new Date('2026-12-01T10:00:00Z');
-        await budgets.charge(U1, 2);
-        expect(await budgets.spent(U1)).toEqual({ today: 2, total: 3, month: 2, bought: 0 });
+        await budgets.charge(U1, 2, { workspaceId: ORG });
+
+        // Assert
+        expect(await budgets.spent(U1)).toEqual({ today: 2, own: 1, month: 2, credit: 0 });
     });
 });

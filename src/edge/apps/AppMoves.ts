@@ -4,7 +4,7 @@ import { Permissions } from '../permissions/Permissions.js';
 
 /**
  * Moves of apps from a person's workspace into an org's (`app_move`). The move's transaction copies the bytes the app
- * refers to into the org's byte store (the personal store keeps its own until its collection lets them go), moves the
+ * refers to into the org's byte store (the own workspace's store keeps its own until its collection lets them go), moves the
  * app's rows in each app table by `workspace_id` and `app_id` (`chat_entry`, and the ones given), its links and the
  * entries of the people who opened them, makes the mover its creator in the org, and writes the audit log
  */

@@ -1,13 +1,12 @@
 import { report } from '@punyts/core';
 import type { Database } from '../../index.js';
-import { betaPlaceOf, betaTaken } from '../beta/Beta.js';
-import { type BudgetLimits, type BudgetRefusal, type ChargeDetail, DEFAULT_BUDGETS, ledgerTokens, type BudgetStore } from '@punyts/statenet/edge';
+import { type AgentSpend, type BudgetLimits, type BudgetRefusal, type ChargeDetail, DEFAULT_BUDGETS, ledgerTokens, type BudgetStore } from '@punyts/statenet/edge';
 
 
 /**
- * What agent turns have cost, as a ledger of requests (`agent_request`): summed per user per UTC day and in total per
- * UTC month. A turn may start while both are under their limits; the turn that crosses a limit finishes, and the next
- * is refused
+ * What agent turns have cost, as a ledger of requests (`agent_request`), each with the workspace that pays: a person's
+ * own (their credit, `agent_credit`) or an org's (its monthly budget, the server's month and the day's limit per
+ * person). The turn that crosses a limit finishes, and the next is refused
  */
 export class Budgets implements BudgetStore {
     constructor(
@@ -21,82 +20,47 @@ export class Budgets implements BudgetStore {
         return { day: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())), month: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) };
     }
 
-    /** What the user has spent today and ever, the server this month, and what the user bought (less refunds) */
-    async spent(userId: string): Promise<{ today: number; total: number; month: number; bought: number }> {
+    /**
+     * What the user has spent today (wherever), in their own workspace ever, and the server this UTC month, and what the
+     * user bought or was given (less refunds)
+     */
+    async spent(userId: string): Promise<AgentSpend> {
         const { day, month } = this.bounds();
         const row = (
-            await this.db.query<{ today: number | null; total: number | null; month: number | null; bought: string | null }>(
+            await this.db.query<{ today: number | null; own: number | null; month: number | null; credit: string | null }>(
                 `SELECT (SELECT sum(dollars) FROM agent_request WHERE user_id = $1 AND at >= $2) AS today,
-                        (SELECT sum(dollars) FROM agent_request WHERE user_id = $1) AS total,
+                        (SELECT sum(dollars) FROM agent_request WHERE user_id = $1 AND workspace_id = $1) AS own,
                         (SELECT sum(dollars) FROM agent_request WHERE at >= $3) AS month,
-                        (SELECT sum(dollars) FROM agent_credit WHERE user_id = $1) AS bought`,
+                        (SELECT sum(dollars) FROM agent_credit WHERE user_id = $1) AS credit`,
                 [userId, day, month]
             )
         ).rows[0];
-        return { today: Number(row?.today ?? 0), total: Number(row?.total ?? 0), month: Number(row?.month ?? 0), bought: Math.max(0, Number(row?.bought ?? 0)) };
+        return { today: Number(row?.today ?? 0), own: Number(row?.own ?? 0), month: Number(row?.month ?? 0), credit: Math.max(0, Number(row?.credit ?? 0)) };
     }
 
     /**
-     * The one-time allowance of a person: `perUserTotal`, or nothing when only the first `allowanceUsers` people get it
-     * and they are not among them. Undefined when agent use has no limit per person
+     * Whether the user may start a turn in the workspace now: in their own, while what they bought or were given lasts;
+     * in an org's, within the day's limit per person and the server's month (the org's own budget is the edge's check).
+     * The decision is reported under `statenet-pg.budget` (never the amounts)
      */
-    async allowanceOf(userId: string): Promise<number | undefined> {
-        const allowance = this.limits.perUserTotal;
-        const first = this.limits.allowanceUsers;
-        if (allowance === undefined) return undefined;
-        if (this.limits.betaOrg !== undefined) {
-            const place = await betaPlaceOf(this.db, this.limits.betaOrg, userId);
-            return place !== undefined && (first === undefined || place <= first) ? allowance : 0;
-        }
-        if (first === undefined) return allowance;
-        // Those who signed in before them, in the order they first did (the id breaks a tie)
-        const before = (
-            await this.db.query<{ before: number }>(
-                'SELECT count(*)::int AS before FROM app_user other, app_user me WHERE me.id = $1 AND (other.created_at, other.id) < (me.created_at, me.id)',
-                [userId]
-            )
-        ).rows[0]?.before;
-        return before !== undefined && before < first ? allowance : 0;
-    }
-
-    /** Whether the user may start a turn now; the decision is reported under `statenet-pg.budget` (never the amounts) */
-    async check(userId: string): Promise<BudgetRefusal> {
-        const { decision, refusal } = await this.decide(userId);
+    async check(userId: string, workspaceId: string): Promise<BudgetRefusal> {
+        const { decision, refusal } = await this.decide(userId, workspaceId);
         report('statenet-pg.budget', 'Budget checked', { userId, decision });
         return refusal;
     }
 
-    private async decide(userId: string): Promise<{ decision: 'allowed' | 'monthly' | 'bought-used' | 'no-allowance' | 'allowance-used' | 'daily'; refusal: BudgetRefusal }> {
+    private async decide(userId: string, workspaceId: string): Promise<{ decision: 'allowed' | 'no-credit' | 'credit-used' | 'monthly' | 'daily'; refusal: BudgetRefusal }> {
         const spent = await this.spent(userId);
-        const allowance = await this.allowanceOf(userId);
-        // Spending what they bought: the daily limit and the server's month limit what the operator gives away, so
-        // they do not stop paid use
-        const paying = allowance !== undefined && spent.bought > 0 && spent.total >= allowance;
-        const buy = this.limits.canBuy === true ? ' Add more under Agent use on Your apps.' : '';
-        if (!paying && spent.month >= this.limits.monthly) return { decision: 'monthly', refusal: `Magnetic has used its agent budget for this month. Everything else still works, and the agent will be back next month.${buy}` };
-        if (allowance !== undefined && spent.total >= allowance + spent.bought)
-            return spent.bought > 0
-                ? { decision: 'bought-used', refusal: `You have used the agent use you added.${buy} Everything else still works: your apps, editing by hand and sharing.` }
-                : allowance === 0
-                  ? { decision: 'no-allowance', refusal: `${await this.noAllowance()}${buy} Everything else still works: your apps, editing by hand and sharing.` }
-                  : { decision: 'allowance-used', refusal: `You have used your $${allowance} of agent use.${buy} Everything else still works: your apps, editing by hand and sharing.` };
-        if (!paying && this.limits.dailyPerUser !== undefined && spent.today >= this.limits.dailyPerUser) return { decision: 'daily', refusal: "You have used today's agent budget. Everything else still works, and the agent will be back tomorrow (UTC)." };
+        const still = ' Everything else still works: your apps, editing by hand and sharing.';
+        if (workspaceId === userId) {
+            const buy = this.limits.canBuy === true ? ' Add some under Agent use on Your apps.' : '';
+            if (spent.credit === 0) return { decision: 'no-credit', refusal: `The agent in your own apps runs on agent use you add, and you have none.${buy}${still}` };
+            if (spent.own >= spent.credit) return { decision: 'credit-used', refusal: `You have used the agent use you added.${buy}${still}` };
+            return { decision: 'allowed', refusal: undefined };
+        }
+        if (spent.month >= this.limits.monthly) return { decision: 'monthly', refusal: 'The agent budget of this server is used for this month. Everything else still works, and the agent will be back next month.' };
+        if (this.limits.dailyPerUser !== undefined && spent.today >= this.limits.dailyPerUser) return { decision: 'daily', refusal: "You have used today's agent budget. Everything else still works, and the agent will be back tomorrow (UTC)." };
         return { decision: 'allowed', refusal: undefined };
-    }
-
-    /** Whether every place that comes with the allowance is taken (without a beta org: someone has none, so they are) */
-    async allowanceFull(): Promise<boolean> {
-        const first = this.limits.allowanceUsers;
-        if (this.limits.betaOrg === undefined) return first !== undefined;
-        return first !== undefined && (await betaTaken(this.db, this.limits.betaOrg)) >= first;
-    }
-
-    /** Why someone has no free agent use: the beta is full, or (with places left) they did not join through its link */
-    private async noAllowance(): Promise<string> {
-        const first = this.limits.allowanceUsers;
-        if (this.limits.betaOrg === undefined) return `The free agent use of this beta went to its first ${first} people.`;
-        if (await this.allowanceFull()) return `The beta has reached its ${first} people, who each got $${this.limits.perUserTotal} of free agent use. We’ll contact you when we run the next beta test.`;
-        return 'The free agent use of this beta comes with a place in it.';
     }
 
     /** What the agent has spent in a workspace (an org's) this UTC month */
@@ -129,7 +93,7 @@ export class Budgets implements BudgetStore {
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
             [
                 userId,
-                detail.workspaceId ?? null,
+                detail.workspaceId ?? userId,
                 detail.appId ?? null,
                 detail.model ?? null,
                 usage?.input_tokens ?? null,

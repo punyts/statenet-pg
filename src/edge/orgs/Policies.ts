@@ -13,7 +13,7 @@ import { atLeast, isWebDomain, SERVER_ACTOR, MAX_WEB_DOMAINS, OrgError, type Org
 /**
  * Each org's policies (`org_policy`). Admins change them, except `requireSso`, which only owners change as they manage
  * the org's sign-in. Every change is written to the audit log. The policies are enforced where they apply: sign-in
- * (`requireSso`, `autoJoin`), share links (`externalLinks`), making apps (`personalWorkspaces`), calls to outside APIs (`connections`), agent turns
+ * (`requireSso`, `autoJoin`), share links (`externalLinks`), calls to outside APIs (`connections`), agent turns
  * (`agentModels`, `monthlyBudget`, `agentWeb`, `agentWebDomains`), the retention sweep (`retentionDays`) and write tokens
  * (`deviceTokens`, `tokenOfflineHours`)
  */

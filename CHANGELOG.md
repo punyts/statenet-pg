@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- **Budgets by workspace; the beta is gone.** `Budgets.check(userId, workspaceId)` holds an own app's turn to the
+  person's credit and an org app's to the daily and monthly limits; `spent` answers `{ today, own, month, credit }`;
+  `charge` without a workspace is the person's own. `Admin.people` has no beta place and counts only own spend.
+  `src/edge/beta/` (`Beta`, `betaTaken`) is removed. Breaking. Test: `src/edge/agent/Budgets.test.ts`.
+- **The workspace kind `own`.** The edge baseline's `workspace_kind_check` and `workspace_check` take `own`
+  instead of `personal` (reset the database). Breaking. Covered by statenet-server's route tests.
 - **The permission kinds `data` and `created`.** The edge baseline's `permission_kind_check` takes them (reset the
   database), for record and field rights. Covered by statenet-server's `src/server/recordRights.test.ts`.
 - **Licensed under Apache-2.0 instead of MIT.** Apache-2.0 is as permissive as MIT and adds a patent grant. Releases
