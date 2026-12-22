@@ -19,10 +19,13 @@ export async function writeLookups(tx: Queryable, address: string, state: JsonOb
     for (const row of rows) {
         if (UNIQUE.has(row.name)) await tx.query('DELETE FROM state_lookup WHERE is_unique AND name = $1 AND key = $2 AND address <> $3 AND expires_at <= now()', [row.name, row.key, address]);
     }
+    // A unique key another owner's save took first (two changes that both passed `checkUnique`) stays theirs: this
+    // save keeps its state without that row rather than failing, since a failed save holds every later change
     await tx.query(
         `INSERT INTO state_lookup (address, name, key, path, value, expires_at, is_unique)
          SELECT $1, name, key, path, value::json, expires_at, is_unique
-         FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $7::boolean[]) AS row (name, key, path, value, expires_at, is_unique)`,
+         FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $7::boolean[]) AS row (name, key, path, value, expires_at, is_unique)
+         ON CONFLICT DO NOTHING`,
         [
             address,
             rows.map((row) => row.name),

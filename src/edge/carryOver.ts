@@ -1,5 +1,6 @@
 import { dayKey, eventKey, set as setValue, SYSTEM_RECORDS, textKey, tokenKey } from '@punyts/statenet/edge';
 import type { EdgeRecords, EdgeWrite } from '@punyts/statenet/edge';
+import { report } from '@punyts/core';
 import type { Database } from '../index.js';
 
 /** The system records' field that says the carry-over ran */
@@ -33,7 +34,14 @@ export async function pgCarryOver(db: Database): Promise<((records: EdgeRecords)
         if ((await records.read(SYSTEM_RECORDS))[CARRIED] !== undefined) return;
         const rows = async (sql: string): Promise<Row[]> => (await db.query<Row>(sql)).rows;
         const byOwner = new Map<string, EdgeWrite[]>();
+        // Rows of an owner the registry no longer has (a deleted org's audit, say) are left behind, not failing the start
+        const known = new Set((await rows('SELECT id::text AS id FROM statenet_owner')).map((row) => String(row['id'])));
+        let skipped = 0;
         const add = (owner: string, write: EdgeWrite): void => {
+            if (!known.has(owner)) {
+                skipped += 1;
+                return;
+            }
             const writes = byOwner.get(owner) ?? [];
             writes.push(write);
             byOwner.set(owner, writes);
@@ -43,6 +51,7 @@ export async function pgCarryOver(db: Database): Promise<((records: EdgeRecords)
         for (const user of await rows('SELECT id::text, name, email, email_verified, picture, created_at FROM app_user')) {
             const id = String(user['id']);
             await records.register('user', id, id);
+            known.add(id);
             add(id, set(clean({ name: user['name'], email: user['email'], emailVerified: user['email_verified'] === true, picture: user['picture'], createdAt: iso(user['created_at']) }), 'account'));
         }
         for (const identity of await rows('SELECT provider, subject, user_id::text, org_id::text, created_at FROM identity')) {
@@ -56,6 +65,7 @@ export async function pgCarryOver(db: Database): Promise<((records: EdgeRecords)
             const workspaceId = text(org['workspace_id']) ?? id;
             workspaceOf.set(workspaceId, id);
             await records.register('org', id, workspaceId);
+            known.add(id);
             add(id, set(clean({ slug: org['slug'], name: org['name'], workspaceId, createdBy: org['created_by'], createdAt: iso(org['created_at']) }), 'org'));
         }
         const ownerOf = (workspaceId: string): string => workspaceOf.get(workspaceId) ?? workspaceId;
@@ -98,7 +108,9 @@ export async function pgCarryOver(db: Database): Promise<((records: EdgeRecords)
             add(String(domain['org_id']), set(clean({ domain: domain['domain'], txtToken: domain['txt_token'], createdAt: iso(domain['created_at']), verifiedAt: iso(domain['verified_at']) }), 'domains', textKey(String(domain['domain']))));
         }
         for (const policy of await rows('SELECT org_id::text, policy, updated_by::text, updated_at FROM org_policy')) {
-            add(String(policy['org_id']), set(clean({ ...(policy['policy'] as Record<string, unknown>), updatedBy: policy['updated_by'], updatedAt: iso(policy['updated_at']) }), 'policy'));
+            // requireSso is left off: the org's SSO, SAML and SCIM settings are not carried over, and it would refuse every sign-in
+            const { requireSso: _, ...kept } = policy['policy'] as Record<string, unknown>;
+            add(String(policy['org_id']), set(clean({ ...kept, updatedBy: policy['updated_by'], updatedAt: iso(policy['updated_at']) }), 'policy'));
         }
 
         // Permissions, in the namespace of the owner whose number they are under
@@ -181,11 +193,11 @@ export async function pgCarryOver(db: Database): Promise<((records: EdgeRecords)
         for (const page of await rows('SELECT name, stamp, base, document, icons, parts, english, published_by::text, published_at FROM magnetic_page')) {
             add(SYSTEM_RECORDS, set({ name: String(page['name']), stamp: String(page['stamp']), base: String(page['base']), document: page['document'] as object, icons: page['icons'] as object, parts: page['parts'] as object, english: page['english'] as object, by: String(page['published_by']), at: iso(page['published_at']) ?? '' }, 'pages', textKey(String(page['name']))));
         }
-        for (const event of await rows('SELECT org_id::text, workspace_id::text, actor_id::text, action, target_kind, target_id, detail, ip, at FROM audit_event ORDER BY id')) {
+        for (const event of await rows('SELECT id::text, org_id::text, workspace_id::text, actor_id::text, action, target_kind, target_id, detail, ip, at FROM audit_event ORDER BY id')) {
             const at = event['at'] as Date;
             add(
                 text(event['org_id']) ?? SYSTEM_RECORDS,
-                set(clean({ workspaceId: event['workspace_id'], actorId: event['actor_id'], action: event['action'], targetKind: event['target_kind'], targetId: event['target_id'], detail: event['detail'] ?? {}, ip: event['ip'], at: iso(at) }), 'audit', eventKey(at))
+                set(clean({ workspaceId: event['workspace_id'], actorId: event['actor_id'], action: event['action'], targetKind: event['target_kind'], targetId: event['target_id'], detail: event['detail'] ?? {}, ip: event['ip'], at: iso(at) }), 'audit', `${eventKey(at).slice(0, 18)}${String(event['id']).padStart(8, '0')}`)
             );
         }
 
@@ -193,5 +205,6 @@ export async function pgCarryOver(db: Database): Promise<((records: EdgeRecords)
         for (const [owner, writes] of byOwner) if (owner !== SYSTEM_RECORDS) await records.change(owner, () => ({ writes, result: undefined }));
         const system = [...(byOwner.get(SYSTEM_RECORDS) ?? []), set(new Date().toISOString(), CARRIED)];
         await records.change(SYSTEM_RECORDS, () => ({ writes: system, result: undefined }));
+        report('statenet-pg.carry-over', 'Edge tables carried over', { owners: byOwner.size, skipped });
     };
 }
