@@ -7,8 +7,8 @@
   `statenet_namespace`, `owner_key` and `chat_entry` into the statenet's migrations. `PgEdgeRecordStorage` reads an
   owner's records and lookups; `PgDirectory` writes an edge namespace's lookups in its save (`writeLookups`).
   `./edge` keeps `Chats`, `OwnerKeys`, `StateHeads`, `PgPendingRequests`, `databaseExclusive`, the stores' ports
-  (`pgWorkspaceRows`, `pgRetentionRows`, `pgAppMoveRows`) and `pgCarryOver`, which copies the old tables' rows into
-  the records once. Breaking. Test: statenet-server `src/storage/carryOver.test.ts`.
+  (`pgWorkspaceRows`, `pgRetentionRows`, `pgAppMoveRows`) and `pgCarryOver(db, report)`, which copies the old tables' rows into
+  the records once and reports how many owners it wrote and how many rows it left. Breaking. Test: statenet-server `src/storage/carryOver.test.ts`.
 - **Budgets by workspace; the beta is gone.** `Budgets.check(userId, workspaceId)` holds an own app's turn to the
   person's credit and an org app's to the daily and monthly limits; `spent` answers `{ today, own, month, credit }`;
   `charge` without a workspace is the person's own. `Admin.people` has no beta place and counts only own spend.

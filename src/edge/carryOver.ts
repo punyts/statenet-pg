@@ -1,6 +1,5 @@
 import { dayKey, eventKey, set as setValue, SYSTEM_RECORDS, textKey, tokenKey } from '@punyts/statenet/edge';
 import type { EdgeRecords, EdgeWrite } from '@punyts/statenet/edge';
-import { report } from '@punyts/core';
 import type { Database } from '../index.js';
 
 /** The system records' field that says the carry-over ran */
@@ -25,10 +24,11 @@ const text = (value: unknown): string | undefined => (value === null || value ==
  * packs, connections, feedback, share answers, Magnetic's published pages, editor views, workspace stamps and the
  * audit log, with their ids. Owners keep the numbers the `statenet_owner` registry carried over. Sessions, device
  * links, agent tokens and pending sign-ins are not copied: people sign in again. Absent when no old tables are left,
- * and a no-op once the system records say it ran. Only the database's own schema counts: a test schema searches `public`
- * too, which may hold another database's old tables. A later migration drops the tables
+ * and a no-op once the system records say it ran; `report` says how many owners it wrote and how many rows it left.
+ * Only the database's own schema counts: a test schema searches `public` too, which may hold another database's old
+ * tables. A later migration drops the tables
  */
-export async function pgCarryOver(db: Database): Promise<((records: EdgeRecords) => Promise<void>) | undefined> {
+export async function pgCarryOver(db: Database, report: (message: string, fields: Record<string, unknown>) => void): Promise<((records: EdgeRecords) => Promise<void>) | undefined> {
     if ((await db.query<{ found: string | null }>("SELECT to_regclass(format('%I.app_user', current_schema()))::text AS found")).rows[0]?.found == null) return undefined;
     return async (records) => {
         if ((await records.read(SYSTEM_RECORDS))[CARRIED] !== undefined) return;
@@ -205,6 +205,6 @@ export async function pgCarryOver(db: Database): Promise<((records: EdgeRecords)
         for (const [owner, writes] of byOwner) if (owner !== SYSTEM_RECORDS) await records.change(owner, () => ({ writes, result: undefined }));
         const system = [...(byOwner.get(SYSTEM_RECORDS) ?? []), set(new Date().toISOString(), CARRIED)];
         await records.change(SYSTEM_RECORDS, () => ({ writes: system, result: undefined }));
-        report('statenet-pg.carry-over', 'Edge tables carried over', { owners: byOwner.size, skipped });
+        report('Edge tables carried over', { owners: byOwner.size, skipped });
     };
 }
