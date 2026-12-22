@@ -5,6 +5,7 @@ import type { DirectoryView } from '@punyts/statenet';
 import type { DirectoryNode, NodeDirectory } from '@punyts/statenet/node';
 import type { Database, Queryable } from '../db/Database.js';
 import { PgStateStore } from './PgStateStore.js';
+import { writeLookups } from './edgeRecords.js';
 import type { JsonObject } from './PgStateStore.js';
 
 /**
@@ -71,7 +72,7 @@ export interface NamespaceSave {
  * The nodes of the statenet in `statenet_node` (docs/design/statenet-relays.md, "The directory"): a node registers
  * when it starts and heartbeats every few seconds; `sweep` takes out the ones that missed their heartbeats. Their
  * namespaces are taken over by others once the leases run out. `view` also reads the owners' grant-signing keys from
- * `owner_key`, a table of the edge migrations (`STATENET_EDGE_MIGRATIONS`)
+ * `owner_key`, a table of the statenet migrations
  */
 export class PgDirectory implements NodeDirectory {
     constructor(private readonly db: Database) {}
@@ -188,6 +189,7 @@ export class PgEpochStorage implements EpochStorage {
                 if (epoch !== undefined && epoch < current) throw new FencedError(address, epoch, current);
                 await this.store.remove(tx, address);
                 await tx.query('DELETE FROM pending_request WHERE address = $1', [address]);
+                await tx.query('DELETE FROM state_lookup WHERE address = $1', [address]);
             },
             { workspaceIds: [await this.workspaceOf(address)] }
         );
@@ -289,6 +291,8 @@ export class PgEpochStorage implements EpochStorage {
             await this.onSave.run(tx, { workspaceId, address, before, after: stored.state as JsonObject, revision: stored.revision, changes: fresh });
         }
         await this.store.write(tx, { workspaceId, address }, '', stored.state as JsonObject, { revision: stored.revision, log: false, epoch, actor: (path) => actorOfRow(fresh, path) });
+        // an owner's edge records keep their lookups in the save that changes them (docs/design/edge-state.md)
+        await writeLookups(tx, address, stored.state as JsonObject);
         // the authority's own changes are the log, for catch-up and audit (seq 0; the store's row log uses 1 and up)
         for (const change of fresh) {
             await tx.query('INSERT INTO state_change (workspace_id, address, revision, seq, epoch, id, path, op, value, actor) VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING', [

@@ -13,7 +13,6 @@
     "files": [
         "dist",
         "migrations",
-        "edge-migrations",
         "LICENSE",
         "README.md",
         "CHANGELOG.md"
@@ -34,7 +33,6 @@
     "author": "",
     "license": "Apache-2.0",
     "dependencies": {
-        "@node-saml/node-saml": "^5.2.0",
         "@punyts/core": "^1.0.0",
         "@punyts/state": "^1.2.0",
         "@punyts/state-sync": "^0.8.0",

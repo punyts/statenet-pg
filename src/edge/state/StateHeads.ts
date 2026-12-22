@@ -57,23 +57,22 @@ export class StateHeads implements StateHeadStore {
         return rows.map((row) => ({ address: row.address, revision: Number(row.revision), updatedAt: row.updated_at }));
     }
 
-    async users(workspaceId: string, appId: string, orgId: string): Promise<Array<{ userId: string; name: string; updatedAt: Date }>> {
+    async users(workspaceId: string, appId: string): Promise<Array<{ userId: string; updatedAt: Date }>> {
         const rows = await this.db.transaction(
             async (tx) =>
                 (
-                    await tx.query<{ person: string; updated_at: Date; name: string | null }>(
-                        `SELECT u.id::text AS person, h.updated_at, u.name
+                    await tx.query<{ person: string; updated_at: Date }>(
+                        `SELECT o.id::text AS person, h.updated_at
                            FROM namespace_head h
-                           JOIN app_user u ON u.owner_number::text = split_part(h.address, '/', 1)
-                           JOIN org_member m ON m.org_id = $3 AND m.user_id = u.id
+                           JOIN statenet_owner o ON o.kind = 'user' AND o.number::text = split_part(h.address, '/', 1)
                           WHERE h.workspace_id = $1 AND h.address = split_part(h.address, '/', 1) || '/instance/' || $2
                           ORDER BY h.updated_at DESC, person`,
-                        [workspaceId, appId, orgId]
+                        [workspaceId, appId]
                     )
                 ).rows,
             { workspaceIds: [workspaceId] }
         );
-        return rows.map((row) => ({ userId: row.person, name: row.name ?? '', updatedAt: row.updated_at }));
+        return rows.map((row) => ({ userId: row.person, updatedAt: row.updated_at }));
     }
 
     read(workspaceId: string, address: string): Promise<{ updatedAt: Date; value: Record<string, unknown> } | undefined> {

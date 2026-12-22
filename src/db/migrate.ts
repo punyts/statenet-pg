@@ -103,7 +103,7 @@ export async function assertMigrated(db: Database, sets: readonly MigrationSet[]
 }
 
 /** The tables that hold people's state; one writer may change them (docs/design/statenet-network.md, S11) */
-export const STATE_TABLES = ['state_node', 'state_change', 'namespace_head', 'pending_request'] as const;
+export const STATE_TABLES = ['state_node', 'state_change', 'namespace_head', 'pending_request', 'state_lookup'] as const;
 
 /**
  * The quoted schema `role` is granted rights in, checked: the role exists, and row-level security holds it. For a library

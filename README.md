@@ -45,28 +45,22 @@ it (never a name; null for the node's own logic). `PgEpochStorage` writes them f
 `PgStateStore.write` from its `actor` option. `onSave` gets the save's changes with their actors in
 `NamespaceSave.changes`.
 
-## The browser edge's stores
-`@punyts/statenet-pg/edge` keeps what `@punyts/statenet/edge` stores, in the tables of `STATENET_EDGE_MIGRATIONS`
-(`edge-migrations/`), which run after `STATENET_PG_MIGRATIONS`:
-
-- people (`Accounts`), `Sessions`, `AgentTokens` and `DeviceLinks`;
-- `Orgs` with `OrgDomains`, `OrgPolicies`, `OrgSso`, `OrgSaml` and `SamlSignIn`, `OrgScim` and `ScimDirectory`,
-  `SignInRules`, and `ensureServerOrgs` for the orgs a server keeps;
-- `Permissions` (one table of path patterns per owner), `Grants`, `ShareAnswers` and `OwnerKeys`;
-- `Budgets` and `Credits` (the agent's spend and what people paid), `Chats`, `Connections` (outside APIs, their secrets
-  sealed), `Preferences`, `Feedback`, `Beta` and `Admin`;
-- `databaseExclusive` (work under a database lock) and `Stamps`.
-
-The owner numbers (`statenet_owner_number`, `statenet_system_owner`, the `statenet_owner` view) and the append-only
-audit log are in the same set. The stores never import StateUI.
+## The browser edge's rows
+The edge's records are state (docs/design/edge-state.md): each owner's in its own namespace, `<owner>/edge`, with the
+lookups the aggregate writes to `state_lookup` in the same save (`writeLookups`) and `PgEdgeRecordStorage` reads
+(stored state, lookups and the `statenet_owner` registry). `@punyts/statenet-pg/edge` keeps what stays a table:
+`Chats` (the agent's recall embeds them), `OwnerKeys`, `StateHeads` and `PgPendingRequests`, `databaseExclusive`
+(work under a database lock), and the rows the records' stores reach through ports: `pgWorkspaceRows` (an org's
+export and deletion), `pgRetentionRows` (its retention sweep) and `pgAppMoveRows` (an app's streams and app rows on
+its move into an org). They never import StateUI.
 
 ## The node's stores
 What `@punyts/statenet/node` declares, kept here: `PgDirectory` (the `NodeDirectory`: nodes, the view with the
 owners' grant keys, and `release`, which frees a stopping node's leases), `PgAuthorityKeys` (the certificate
 authority's key pair as the `owner_key` row of `STATENET_AUTHORITY`, sealed, made once under a database lock),
-`PgOwnerStore` (the `statenet_owner` view), `PgNamespaceWorkspaces` (the `statenet_namespace` table, which records
+`PgOwnerStore` (the `statenet_owner` table), `PgNamespaceWorkspaces` (the `statenet_namespace` table, which records
 the workspace of each address) and `aggregateStorage(db, onSave?)`, the aggregate's `PgEpochStorage` with each
-address's workspace read at the call. `view` and the authority's keys need the edge tables.
+address's workspace read at the call.
 
 ## Claims without a mesh
 `localClaims(db, node)` lets servers on one database hand namespaces to each other without a mesh. A server that needs

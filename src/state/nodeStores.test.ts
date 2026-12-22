@@ -82,7 +82,7 @@ describe('PgOwnerStore', () => {
     it('should read a person by id and by number', async () => {
         // Arrange
         const id = 'c0000000-0000-4000-8000-00000000c0de';
-        await test.db.query("INSERT INTO app_user (id, name) VALUES ($1, 'Test Person')", [id]);
+        await test.db.query("INSERT INTO statenet_owner (number, kind, id, workspace_id) VALUES (nextval('statenet_owner_number'), 'user', $1, $1)", [id]);
         const store = new PgOwnerStore(test.db);
 
         // Act
