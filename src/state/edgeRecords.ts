@@ -1,9 +1,18 @@
 import { EDGE_LOOKUPS, isEdgeAddress, lookupKey, lookupRowsOf } from '@punyts/statenet/edge';
 import type { EdgeRecordStorage, LookupRow, OwnerKind, StoredLookupHit } from '@punyts/statenet/edge';
-import { isUniqueViolation } from '../db/Database.js';
 import type { Database, Queryable } from '../db/Database.js';
 import { PgStateStore } from './PgStateStore.js';
 import type { JsonObject } from './PgStateStore.js';
+
+/** How long a claim of a unique lookup key holds when its server never gives it up: far longer than any save */
+const CLAIM_SECONDS = 60;
+
+/** A claim another address holds one of the keys of */
+class ClaimRefused extends Error {
+    constructor(readonly lookup: string) {
+        super(`The ${lookup} is claimed`);
+    }
+}
 
 const UNIQUE = new Set(EDGE_LOOKUPS.filter((declaration) => declaration.unique === true).map((declaration) => declaration.name));
 
@@ -20,9 +29,9 @@ export async function writeLookups(tx: Queryable, address: string, state: JsonOb
     for (const row of rows) {
         if (UNIQUE.has(row.name)) await tx.query('DELETE FROM state_lookup WHERE is_unique AND name = $1 AND key = $2 AND address <> $3 AND expires_at <= now()', [row.name, row.key, address]);
     }
-    // A change claims its unique keys before it is written (`PgEdgeRecordStorage.claim`), so a conflict here is a key no
-    // change claimed: it stays with its holder, and this save keeps its state without that row rather than failing,
-    // since a failed save holds every later change
+    // A unique key another owner's save holds stays theirs: this save keeps its state without that row rather than
+    // failing, since a failed save holds every later change. Changes claim their unique keys (`lookup_claim`) and
+    // check them before they are written, so only a write outside the edge's records meets one
     await tx.query(
         `INSERT INTO state_lookup (address, name, key, path, value, expires_at, is_unique)
          SELECT $1, name, key, path, value::json, expires_at, is_unique
@@ -65,32 +74,40 @@ export class PgEdgeRecordStorage implements EdgeRecordStorage {
     }
 
     async claim(address: string, rows: readonly LookupRow[]): Promise<string | undefined> {
-        // in one order, so two claims of several keys never wait on each other
-        const ordered = [...rows].sort((a, b) => (a.name === b.name ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : a.name < b.name ? -1 : 1));
-        let current: LookupRow | undefined;
-        try {
-            await this.db.transaction(async (tx) => {
-                for (const row of ordered) {
-                    current = row;
-                    await tx.query('DELETE FROM state_lookup WHERE is_unique AND name = $1 AND key = $2 AND address <> $3 AND expires_at <= now()', [row.name, row.key, address]);
-                    // the unique index on (name, key) refuses a key another address holds; a claim of the same key at
-                    // once waits for this transaction and is refused when it commits
-                    await tx.query(
-                        `INSERT INTO state_lookup (address, name, key, path, value, expires_at, is_unique) VALUES ($1, $2, $3, $4, $5::json, $6, true)
-                         ON CONFLICT (address, name, path) DO UPDATE SET key = EXCLUDED.key, value = EXCLUDED.value, expires_at = EXCLUDED.expires_at, is_unique = true`,
-                        [address, row.name, row.key, row.path, row.value === undefined ? null : JSON.stringify(row.value), row.expiresAt ?? null]
-                    );
-                }
-            });
-        } catch (error) {
-            if (isUniqueViolation(error, 'state_lookup_unique') && current !== undefined) return current.name;
+        const keys = [...new Map(rows.map((row) => [`${row.name}\n${row.key}`, { name: row.name, key: row.key }])).values()];
+        if (keys.length === 0) return undefined;
+        const taken = await this.db.transaction(async (tx) => {
+            // one statement in one order: a claim of the same key at once waits for this one, then finds it held. A
+            // key another address claimed is taken over only once that claim has lapsed
+            const claimed = (
+                await tx.query<{ name: string; key: string }>(
+                    `INSERT INTO lookup_claim (name, key, address, until)
+                     SELECT name, key, $1, now() + make_interval(secs => $4) FROM unnest($2::text[], $3::text[]) AS claim (name, key) ORDER BY name, key
+                     ON CONFLICT (name, key) DO UPDATE SET address = EXCLUDED.address, until = EXCLUDED.until
+                     WHERE lookup_claim.address = EXCLUDED.address OR lookup_claim.until <= now()
+                     RETURNING name, key`,
+                    [address, keys.map((key) => key.name), keys.map((key) => key.key), CLAIM_SECONDS]
+                )
+            ).rows;
+            const got = new Set(claimed.map((row) => `${row.name}\n${row.key}`));
+            const missing = keys.find((key) => !got.has(`${key.name}\n${key.key}`));
+            // all or nothing: rolled back, so no key of a refused claim stays claimed
+            if (missing !== undefined) throw new ClaimRefused(missing.name);
+            return undefined;
+        }).catch((error: unknown) => {
+            if (error instanceof ClaimRefused) return error.lookup;
             throw error;
-        }
-        return undefined;
+        });
+        return taken;
     }
 
-    async restore(address: string, workspaceId: string): Promise<void> {
-        await this.db.transaction(async (tx) => writeLookups(tx, address, (await this.store.read(tx, address)).value ?? {}), { workspaceIds: [workspaceId] });
+    async release(address: string, rows: readonly LookupRow[]): Promise<void> {
+        if (rows.length === 0) return;
+        await this.db.query('DELETE FROM lookup_claim c USING unnest($2::text[], $3::text[]) AS claim (name, key) WHERE c.address = $1 AND c.name = claim.name AND c.key = claim.key', [
+            address,
+            rows.map((row) => row.name),
+            rows.map((row) => row.key)
+        ]);
     }
 
     async register(kind: OwnerKind, id: string, workspaceId: string): Promise<string> {
