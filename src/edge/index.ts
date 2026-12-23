@@ -5,7 +5,6 @@
  * The edge's records themselves are state (@punyts/statenet/edge, `StateEdgeRecords`)
  */
 export * from './agent/Chats.js';
-export * from './carryOver.js';
 export * from './grants/OwnerKeys.js';
 export * from './rows.js';
 export * from './state/StateHeads.js';
