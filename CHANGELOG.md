@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **`PgEdgeRecordStorage` claims unique lookup keys atomically.** Fix: `claim` inserts a change's unique rows in one
+  transaction, and the unique index on `state_lookup (name, key)` refuses a key another address's live row holds, so
+  of two claims at once from any server one succeeds and the other answers the lookup's name (`LookupTaken` in the
+  records); expired holders are given up first. `restore` rewrites an address's rows from its stored state. No schema
+  change. Test: `src/state/edgeRecords.test.ts` (two owners claiming one key at once; a failed write freeing its claim).
 - **The edge's tables become state.** `edge-migrations/`, `STATENET_EDGE_MIGRATIONS` and the edge's Postgres stores
   are deleted; the edge's records are state (docs/design/edge-state.md). Migration 0002 makes `statenet_owner` a table
   (number, kind, id, workspace id, name) with the numbers the view had, adds `state_lookup`, and moves
