@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- **Migrations can be Node modules.** `migrate` runs `NNNN_name.mjs` files beside `.sql` ones, in order: it imports
+  the module and awaits `up(client)` inside the migration's transaction, so a data move that needs code (rewriting JSON
+  that SQL cannot reach) is a numbered migration. Test: `src/db/migrate.test.ts`.
 - **`PgEdgeRecordStorage` claims unique lookup keys atomically.** Fix: migration 0003 adds `lookup_claim` (lookup
   name, key, address, until), which a server writes, since it may only read `state_lookup`. `claim` inserts a
   change's keys in one statement, all or none, taking over another address's claim only once it has lapsed (a minute),

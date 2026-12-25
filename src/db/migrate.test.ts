@@ -32,6 +32,20 @@ describe('migrate', () => {
         await test.db.query("INSERT INTO thing (id, more) VALUES (1, 'x')");
     });
 
+    it('should run a module migration in its transaction, after the files before it', async () => {
+        // Arrange
+        await writeFile(join(dir, '0001_thing.sql'), 'CREATE TABLE thing (id integer PRIMARY KEY, name text);');
+        await writeFile(join(dir, '0002_names.mjs'), "export async function up(client) { await client.query(\"INSERT INTO thing (id, name) VALUES (1, 'moved')\"); }");
+        const sets = [{ owner: 'test', dir }];
+
+        // Act
+        const applied = await migrate(test.db, sets);
+
+        // Assert
+        expect(applied.map((migration) => migration.name)).toEqual(['thing', 'names']);
+        expect((await test.db.query('SELECT name FROM thing')).rows).toEqual([{ name: 'moved' }]);
+    });
+
     it('should roll a failed file back and keep the ones before it', async () => {
         await writeFile(join(dir, '0001_thing.sql'), 'CREATE TABLE thing (id integer PRIMARY KEY);');
         await writeFile(join(dir, '0002_broken.sql'), 'CREATE TABLE other (id integer); SELECT nonsense FROM nowhere;');

@@ -1,11 +1,15 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { report } from '@punyts/core';
 import type { Database } from './Database.js';
 import { msSince } from './Database.js';
 import { schemaLock } from './schemaScope.js';
 
-/** A folder of numbered SQL files with one owner: `0001_people.sql`, `0002_orgs.sql`, ... */
+/**
+ * A folder of numbered migrations with one owner: `0001_people.sql`, `0002_orgs.sql`, ... A migration that rewrites stored
+ * JSON in a way SQL cannot is a module, `0006_renames.mjs`, whose `up(client)` runs in the migration's transaction
+ */
 export interface MigrationSet {
     /** Names the set in `schema_migration`, such as `statenet-pg`, `stateui-pg` or `magnetic` */
     readonly owner: string;
@@ -19,7 +23,7 @@ export interface Migration {
     readonly path: string;
 }
 
-const FILE = /^(\d{4})_([a-z0-9_]+)\.sql$/;
+const FILE = /^(\d{4})_([a-z0-9_]+)\.(sql|mjs)$/;
 /** The advisory lock every migrator of a schema takes (`schemaLock`), so two servers starting at once never migrate together */
 const LOCK = 'statenet-pg.migrate';
 const MIGRATE_CATEGORY = 'statenet-pg.migrate';
@@ -72,11 +76,15 @@ export async function migrate(db: Database, sets: readonly MigrationSet[]): Prom
         const pending = await pendingMigrations(db, sets);
         report(MIGRATE_CATEGORY, 'Migrations pending', { pending: pending.length });
         for (const migration of pending) {
-            const sql = await readFile(migration.path, 'utf8');
             const start = performance.now();
             try {
                 await client.query('BEGIN');
-                await client.query(sql);
+                if (migration.path.endsWith('.mjs')) {
+                    const module = (await import(pathToFileURL(migration.path).href)) as { up: (client: unknown) => Promise<void> };
+                    await module.up(client);
+                } else {
+                    await client.query(await readFile(migration.path, 'utf8'));
+                }
                 await client.query('INSERT INTO schema_migration (owner, version, name) VALUES ($1, $2, $3)', [migration.owner, migration.version, migration.name]);
                 await client.query('COMMIT');
             } catch (error) {
