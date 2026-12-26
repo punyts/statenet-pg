@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **Held connections no longer come from the pool.** Fix: `databaseExclusive`, `PgByteStore.exclusive` and the
+  claims listener held a pool connection while their work queried through the same pool, so enough of them at once
+  (five in the tests) took every connection and the server froze, every request and `stop` waiting for ever; the CI's
+  server tests timed out on it in a different file each run. `ownConnection` opens a connection outside the pool for
+  them. Test: `src/db/schemaScope.test.ts` (three locks over a pool of one).
 - **Migrations can be Node modules.** `migrate` runs `NNNN_name.mjs` files beside `.sql` ones, in order: it imports
   the module and awaits `up(client)` inside the migration's transaction, so a data move that needs code (rewriting JSON
   that SQL cannot reach) is a numbered migration. Test: `src/db/migrate.test.ts`.

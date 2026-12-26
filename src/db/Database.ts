@@ -135,6 +135,19 @@ export function createDatabase(options: DatabaseOptions): Database {
     };
 }
 
+/**
+ * A connection of its own, outside the pool, for one that is held while other work queries through the pool: a session
+ * advisory lock's or a listener's. Taken from the pool, enough of them would leave that work no connection and every
+ * caller would wait for ever. The caller ends it
+ */
+export async function ownConnection(db: Database): Promise<pg.Client> {
+    const client = new pg.Client(db.pool.options);
+    // A connection that is lost must not take the process down
+    client.on('error', () => undefined);
+    await client.connect();
+    return client;
+}
+
 /** True for a unique violation (23505), optionally on one constraint */
 export function isUniqueViolation(error: unknown, constraint?: string): boolean {
     const pgError = error as { code?: string; constraint?: string };

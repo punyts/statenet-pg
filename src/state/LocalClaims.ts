@@ -1,7 +1,9 @@
 import { report } from '@punyts/core';
 import type { Change } from '@punyts/state-sync';
 import type { Access, OwnerNode, WriteOutcome } from '@punyts/state-sync/authority';
+import type pg from 'pg';
 import type { Database } from '../index.js';
+import { ownConnection } from '../db/Database.js';
 import { listenInSchema, schemaChannel, unlistenInSchema } from '../db/schemaScope.js';
 
 /** The channel a server without a mesh asks another in the same database schema to let a namespace go (`pg_notify`, `schemaChannel`) */
@@ -21,9 +23,6 @@ const RETRY_MS = 50;
 const ASK_EVERY_MS = 250;
 /** How long the listener waits before it connects again after its connection failed */
 const RECONNECT_MS = 1_000;
-
-/** The pool's client, as the database's pool gives it */
-type PoolClient = NonNullable<Parameters<Parameters<Database['pool']['connect']>[0]>[1]>;
 
 type Node = Pick<OwnerNode, 'id' | 'claim' | 'authorityOf' | 'write' | 'handoff'>;
 
@@ -93,17 +92,17 @@ export async function localClaims(db: Database, node: Node, options: LocalClaims
         }
     };
 
-    /** The listening connection, made again after it fails */
-    let client: PoolClient | undefined;
+    /** The listening connection, outside the pool (`ownConnection`), made again after it fails */
+    let client: pg.Client | undefined;
     /** The claims channel of the database schema, named once listening */
     let channel = CLAIM_CHANNEL;
     const listen = async (): Promise<void> => {
-        const made = await db.pool.connect();
+        const made = await ownConnection(db);
         const lost = (): void => {
             if (client !== made) return;
             client = undefined;
             made.removeAllListeners('notification');
-            made.release(true);
+            void made.end().catch(() => undefined);
             if (closed) return;
             report(CLAIMS_CATEGORY, 'The claims listener lost its connection', { node: node.id });
             const again = (): void => {
@@ -128,7 +127,8 @@ export async function localClaims(db: Database, node: Node, options: LocalClaims
             if (open === undefined) return;
             await unlistenInSchema(open, channel).catch(() => undefined);
             open.removeAllListeners();
-            open.release();
+            open.on('error', () => undefined);
+            await open.end().catch(() => undefined);
         }
     };
 }

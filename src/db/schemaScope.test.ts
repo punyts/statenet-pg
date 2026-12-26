@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { databaseExclusive } from '../edge/storage/exclusive.js';
+import { createDatabase } from './Database.js';
 import { createTestDatabase } from '../testing/testDatabase.js';
 import type { TestDatabase } from '../testing/testDatabase.js';
 import { listenInSchema, schemaChannel } from './schemaScope.js';
@@ -44,6 +45,19 @@ describe('locks and channels in a schema', () => {
 
         // Assert
         expect(order).toEqual(['east took it', 'west took it', 'east let go', 'east again took it']);
+    });
+
+    it("should hold each lock on a connection outside the pool, so the holders' work still queries through it", async () => {
+        // Arrange
+        const one = createDatabase({ url: east.url, config: { ...east.config, max: 1 } });
+        const exclusive = databaseExclusive(one);
+
+        // Act
+        const answers = await Promise.all(['a', 'b', 'c'].map((key) => exclusive(key, async () => (await one.query<{ key: string }>('SELECT $1::text AS key', [key])).rows[0]?.key)));
+        await one.close();
+
+        // Assert
+        expect(answers).toEqual(['a', 'b', 'c']);
     });
 
     it('should tell a notice only to the listeners of its own schema', async () => {

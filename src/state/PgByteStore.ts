@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { BYTES_HASH, BYTES_HEAD, chunksOf, isBytesOwner } from '@punyts/state-sync/authority';
 import type { ByteRange, ByteStore, BytesPut, StoredBytes } from '@punyts/state-sync/authority';
+import { ownConnection } from '../db/Database.js';
 import type { Database, Queryable } from '../db/Database.js';
 import { schemaLock } from '../db/schemaScope.js';
 
@@ -190,27 +191,24 @@ export class PgByteStore implements ByteStore {
     }
 
     /**
-     * Runs `work` under a session advisory lock of the owner's streams, on a connection of its own, or answers undefined
+     * Runs `work` under a session advisory lock of the owner's streams, on a connection of its own (`ownConnection`), or answers undefined
      * at once when another server holds it: one collection at a time across the servers of a database
      */
     async exclusive<T>(owner: string, work: () => Promise<T>): Promise<T | undefined> {
         checked(owner);
         const key = `statenet-streams:${this.workspaceId}:${owner}`;
-        const client = await this.db.pool.connect();
-        let broken = false;
+        const client = await ownConnection(this.db);
         try {
             const taken = await client.query<{ taken: boolean }>(`SELECT pg_try_advisory_lock(${schemaLock('$1')}) AS taken`, [key]);
             if (taken.rows[0]?.taken !== true) return undefined;
             try {
                 return await work();
             } finally {
-                await client.query(`SELECT pg_advisory_unlock(${schemaLock('$1')})`, [key]).catch(() => {
-                    broken = true;
-                });
+                await client.query(`SELECT pg_advisory_unlock(${schemaLock('$1')})`, [key]).catch(() => undefined);
             }
         } finally {
-            // a connection whose unlock failed is closed, so the lock never outlives the work
-            client.release(broken);
+            // the connection is closed, so the lock never outlives the work
+            await client.end().catch(() => undefined);
         }
     }
 }
